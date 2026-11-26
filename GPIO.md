@@ -60,10 +60,12 @@ Node 3 terhubung langsung ke modul transceiver CAN **SN65HVD230** untuk menangka
 | **1** | **CAN Transmit (CTX)** | **GPIO 21** | TWAI TX (Digital Out) | Pin CTX / TXD Transceiver SN65HVD230 Node 3 | Transmisi pengakuan / Request PGN 0xEA00 & Broadcast Status |
 | **2** | **CAN Receive (CRX)** | **GPIO 22** | TWAI RX (Digital In) | Pin CRX / RXD Transceiver SN65HVD230 Node 3 | Penerimaan frame SAE J1939 29-bit dari bus |
 | **3** | **Status Indicator LED** | **GPIO 2** | Digital Out | Onboard Blue LED ESP32 | Kedip: Mencari Wi-Fi / Broker, Solid: Terhubung MQTT |
-| **4** | **Serial Monitor / Debug**| **TX0 / RX0** | UART0 (USB Serial) | Komputer / PC (Baud 115200) | Debugging serial log runtime gateway |
-| **5** | **VCC 3.3V Logic** | **3V3** | Power Output | Pin VCC Transceiver SN65HVD230 Node 3 | Daya logika transceiver 3.3V |
-| **6** | **Ground** | **GND** | Power Ground | Pin GND Transceiver SN65HVD230 & Common Bus | Wajib menyatu ke Common Ground seluruh node |
-| **7** | **Power Supply** | **VIN (5V) / USB**| Power In | Kabel USB 5V / Adaptor 5V | Sumber daya utama ESP 3 |
+| **4** | **OLED I2C Data (SDA)** | **GPIO 16 (RX2)** | I2C SDA (Remapped) | Pin SDA OLED 0.96" SSD1306 (128×64) | Remapped (`Wire.begin(16, 17)`) karena GPIO 21/22 dipakai CAN |
+| **5** | **OLED I2C Clock (SCL)**| **GPIO 17 (TX2)** | I2C SCL (Remapped) | Pin SCL OLED 0.96" SSD1306 (128×64) | I2C Fast Mode 400 kHz, alamat `0x3C` |
+| **6** | **Serial Monitor / Debug**| **TX0 / RX0** | UART0 (USB Serial) | Komputer / PC (Baud 115200) | Debugging serial log runtime gateway |
+| **7** | **VCC 3.3V Logic** | **3V3** | Power Output | Pin VCC SN65HVD230 & VCC OLED SSD1306 | Daya logika 3.3V |
+| **8** | **Ground** | **GND** | Power Ground | Pin GND SN65HVD230, OLED & Common Bus | Wajib menyatu ke Common Ground seluruh node |
+| **9** | **Power Supply** | **VIN (5V) / USB**| Power In | Kabel USB 5V / Adaptor 5V | Sumber daya utama ESP 3 |
 
 ---
 
@@ -91,26 +93,26 @@ GND ─────────────────────────�
 ## 5. Peta Fisik Pinout ESP32 30-Pin Node 1 (ECU Simulator)
 
 ```text
-                     ESP32 DEVKIT V1 (30 PIN) - NODE 1
-                               +-----------+
-                          EN --| 1      30 |-- D23  ──  (NC / Bebas)
-                     (NC) VP --| 2      29 |-- D22  ──► CAN CRX (SN65HVD230)
-                     (NC) VN --| 3      28 |-- TX0  ──► USB Debug Serial TX
+                           ESP32 DEVKIT V1 (30 PIN) - NODE 1
+                                  +-----------+
+                             EN --| 1      30 |-- D23  ──  (NC / Bebas)
+                        (NC) VP --| 2      29 |-- D22  ──► CAN CRX (SN65HVD230)
+                        (NC) VN --| 3      28 |-- TX0  ──► USB Debug Serial TX
       Potensio 3 (Temp) ──► D34 --| 4      27 |-- RX0  ──► USB Debug Serial RX
       Potensio 4 (MAP)  ──► D35 --| 5      26 |-- D21  ──► CAN CTX (SN65HVD230)
       Potensio 1 (RPM)  ──► D32 --| 6      25 |-- D19  ──  (NC / Bebas)
       Potensio 2 (Load) ──► D33 --| 7      24 |-- D18  ──► Kipas PWM (via R 1k ke Basis Transistor)
      Potensio 5 (Speed) ──► D25 --| 8      23 |-- D5   ──  (NC / Bebas)
       Potensio 6 (Volt) ──► D26 --| 9      22 |-- TX2  ──  (NC / Bebas)
-                    (NC) D27 --| 10     21 |-- RX2  ──  (NC / Bebas)
-                    (NC) D14 --| 11     20 |-- D4   ──  (NC / Bebas)
-                    (NC) D12 --| 12     19 |-- D2   ──  (NC / Onboard LED)
-                    (NC) D13 --| 13     18 |-- D15  ──  (NC / Bebas)
-    Common GND  ──►       GND --| 14     17 |-- GND  ──► Emitter Transistor & GND Transceiver/Potensio
-  Catu Daya VIN ──►       VIN --| 15     16 |-- 3V3  ──► VCC 3.3V SN65HVD230 & Potensio (Kaki 1)
-                               +-----------+
-                                  [ USB ]
-```
+                       (NC) D27 --| 10     21 |-- RX2  ──  (NC / Bebas)
+                         (NC) D14 --| 11     20 |-- D4   ──  (NC / Bebas)
+                       (NC) D12 --| 12     19 |-- D2   ──  (NC / Onboard LED)
+                       (NC) D13 --| 13     18 |-- D15  ──  (NC / Bebas)
+      Common GND  ──►       GND --| 14     17 |-- GND  ──► Emitter Transistor & GND Transceiver/Potensio
+    Catu Daya VIN ──►       VIN --| 15     16 |-- 3V3  ──► VCC 3.3V SN65HVD230 & Potensio (Kaki 1)
+                                  +-----------+
+                                     [ USB ]
+``` 
 
 ### Panduan Rangkaian Driver Kipas DC 5V (Transistor NPN):
 ```text

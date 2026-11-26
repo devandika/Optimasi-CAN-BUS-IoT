@@ -21,6 +21,9 @@
 using namespace fs;
 #include <WebServer.h>
 #include <Update.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 
 // ------------------------------------------------------------------------------
 // KONFIGURASI SISTEM WIFI OTA (OVER-THE-AIR)
@@ -36,6 +39,15 @@ bool otaInitialized = false;
 #define CAN_TX_PIN     21 // Terhubung ke CTX / TXD Modul Transceiver SN65HVD230 Node 3
 #define CAN_RX_PIN     22 // Terhubung ke CRX / RXD Modul Transceiver SN65HVD230 Node 3
 #define PIN_STATUS_LED 2  // Onboard Blue LED ESP32
+
+// KONFIGURASI OLED I2C 128x64 (SSD1306 - Remapped karena GPIO 21/22 dipakai CAN TWAI)
+#define OLED_SDA_PIN   16 // RX2 -> SDA OLED
+#define OLED_SCL_PIN   17 // TX2 -> SCL OLED
+#define OLED_WIDTH     128
+#define OLED_HEIGHT    64
+#define OLED_I2C_ADDR  0x3C
+
+Adafruit_SSD1306 oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);
 
 // ------------------------------------------------------------------------------
 // DEFINISI PARAMETER GROUP NUMBER (PGN) PROTOKOL SAE J1939
@@ -159,6 +171,110 @@ volatile uint32_t totalTelemetrySent = 0;
 
 portMUX_TYPE gwStatusMux = portMUX_INITIALIZER_UNLOCKED;
 GatewayStatusSnapshot gwStatus = {false, false, -100, {0, 0, 0, 0}, 0, ""};
+
+struct GatewayDiagMetrics {
+  uint32_t errCount;
+  uint16_t canFps;
+  bool canBusOk;
+  bool canActive;
+  bool apModeActive;
+  bool bootDone;
+  uint32_t lastPubMs;
+  uint32_t lastCanRxMs;
+  // State OTA real-time
+  bool otaActive;
+  bool otaKnownTotal;
+  uint8_t otaPercent;
+  uint32_t otaBytes;
+  bool otaDone;
+  bool otaError;
+  // State Pop-Up Toast ALERT TX
+  uint32_t alertPopupUntilMs;
+  uint32_t lastAlertPopupMs;
+  uint8_t lastAlertState;
+};
+
+GatewayDiagMetrics gwDiag = {
+  0, 0, true, false, false, false, 0, 0,
+  false, false, 0, 0, false, false,
+  0, 0, 1
+};
+
+void recordMqttPublishResult(bool success) {
+  portENTER_CRITICAL(&gwStatusMux);
+  if (success) {
+    gwDiag.lastPubMs = millis();
+  } else {
+    gwDiag.errCount++;
+  }
+  portEXIT_CRITICAL(&gwStatusMux);
+}
+
+void triggerAlertPopup(uint8_t state) {
+  uint32_t now = millis();
+  portENTER_CRITICAL(&gwStatusMux);
+  if (state != gwDiag.lastAlertState || (now - gwDiag.lastAlertPopupMs >= 6000UL)) {
+    gwDiag.lastAlertState = state;
+    gwDiag.lastAlertPopupMs = now;
+    gwDiag.alertPopupUntilMs = now + 1800UL;
+  }
+  portEXIT_CRITICAL(&gwStatusMux);
+}
+
+void resetAlertPopupState(uint8_t state) {
+  portENTER_CRITICAL(&gwStatusMux);
+  gwDiag.lastAlertState = state;
+  portEXIT_CRITICAL(&gwStatusMux);
+}
+
+void setOtaStart(bool knownTotal) {
+  portENTER_CRITICAL(&gwStatusMux);
+  gwDiag.otaActive = true;
+  gwDiag.otaKnownTotal = knownTotal;
+  gwDiag.otaPercent = 0;
+  gwDiag.otaBytes = 0;
+  gwDiag.otaDone = false;
+  gwDiag.otaError = false;
+  portEXIT_CRITICAL(&gwStatusMux);
+}
+
+void setOtaProgress(uint8_t percent, uint32_t bytes) {
+  portENTER_CRITICAL(&gwStatusMux);
+  gwDiag.otaPercent = (percent > 100) ? 100 : percent;
+  gwDiag.otaBytes = bytes;
+  portEXIT_CRITICAL(&gwStatusMux);
+}
+
+void setOtaFinish(bool success) {
+  portENTER_CRITICAL(&gwStatusMux);
+  gwDiag.otaDone = true;
+  gwDiag.otaError = !success;
+  if (success) {
+    gwDiag.otaPercent = 100;
+  }
+  portEXIT_CRITICAL(&gwStatusMux);
+}
+
+void setApModeActive(bool active) {
+  portENTER_CRITICAL(&gwStatusMux);
+  gwDiag.apModeActive = active;
+  portEXIT_CRITICAL(&gwStatusMux);
+}
+
+void setBootDone() {
+  portENTER_CRITICAL(&gwStatusMux);
+  gwDiag.bootDone = true;
+  portEXIT_CRITICAL(&gwStatusMux);
+}
+
+void updateCanDiag(uint16_t fps, bool busOk, bool active, uint32_t lastRxMs) {
+  portENTER_CRITICAL(&gwStatusMux);
+  gwDiag.canFps = fps;
+  gwDiag.canBusOk = busOk;
+  gwDiag.canActive = active;
+  gwDiag.lastCanRxMs = lastRxMs;
+  portEXIT_CRITICAL(&gwStatusMux);
+}
 
 void updateGatewaySnapshot(bool mqttConn) {
   bool wifiConn = (WiFi.status() == WL_CONNECTED);
@@ -315,19 +431,24 @@ void setupOTA() {
 
   ArduinoOTA.onStart([]() {
     digitalWrite(PIN_STATUS_LED, LOW);
+    setOtaStart(true);
     String type = (ArduinoOTA.getCommand() == U_FLASH) ? "sketch/firmware" : "filesystem";
     Serial.println("\n[ArduinoOTA] Mulai flashing " + type + "...");
   });
 
   ArduinoOTA.onEnd([]() {
+    setOtaFinish(true);
     Serial.println("\n[ArduinoOTA] Selesai! Me-restart ESP32...");
   });
 
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
-    Serial.printf("[ArduinoOTA] Progres: %u%%\r", (progress / (total / 100)));
+    uint8_t pct = (total > 0) ? (uint8_t)((progress * 100UL) / total) : 0;
+    setOtaProgress(pct, progress);
+    Serial.printf("[ArduinoOTA] Progres: %u%%\r", (unsigned int)pct);
   });
 
   ArduinoOTA.onError([](ota_error_t error) {
+    setOtaFinish(false);
     Serial.printf("[ArduinoOTA] Error[%u]: ", error);
     if (error == OTA_AUTH_ERROR) Serial.println("Auth Gagal");
     else if (error == OTA_BEGIN_ERROR) Serial.println("Begin Gagal");
@@ -340,28 +461,127 @@ void setupOTA() {
 
   // Konfigurasi Web OTA Dashboard (Port 80 via Browser)
   otaServer.on("/", HTTP_GET, []() {
+    GatewayStatusSnapshot snap;
+    GatewayDiagMetrics diag;
+    portENTER_CRITICAL(&gwStatusMux);
+    snap = gwStatus;
+    diag = gwDiag;
+    portEXIT_CRITICAL(&gwStatusMux);
+
+    uint32_t upSec = millis() / 1000UL;
+    char upBuf[16];
+    snprintf(upBuf, sizeof(upBuf), "%02lu:%02lu:%02lu",
+             (unsigned long)((upSec / 3600UL) % 100UL),
+             (unsigned long)((upSec % 3600UL) / 60UL),
+             (unsigned long)(upSec % 60UL));
+
+    uint32_t freeKb = ESP.getFreeHeap() / 1024UL;
+    const char *canStatus = diag.canBusOk ? (diag.canActive ? "BUS-OK" : "IDLE") : "BUS-OFF";
+    const char *mqttStatus = snap.mqttConnected ? "ONLINE" : "OFFLINE";
+
     otaServer.sendHeader("Connection", "close");
     String html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>CAT 950L Node 3 OTA</title>"
                   "<meta name='viewport' content='width=device-width, initial-scale=1'>"
                   "<style>"
                   "body{font-family:Segoe UI,Roboto,sans-serif;background:#121212;color:#eee;text-align:center;padding:20px;margin:0;}"
-                  ".card{background:#1e1e1e;max-width:440px;margin:40px auto;padding:28px;border-radius:12px;border:1px solid #333;box-shadow:0 8px 24px rgba(0,0,0,0.5);}"
-                  "h2{color:#FFCD00;margin-top:0;font-size:22px;letter-spacing:0.5px;}"
-                  "p{color:#aaa;font-size:14px;line-height:1.5;}"
-                  ".badge{background:#2a2a2a;padding:6px 12px;border-radius:6px;display:inline-block;color:#FFCD00;font-family:monospace;font-size:13px;border:1px solid #444;}"
-                  "input[type=file]{margin:20px 0;width:100%;color:#ccc;font-size:13px;}"
-                  "input[type=submit]{background:#FFCD00;color:#121212;border:none;padding:12px 24px;border-radius:6px;font-weight:bold;cursor:pointer;font-size:15px;width:100%;transition:0.2s;}"
-                  "input[type=submit]:hover{background:#e5b800;}"
+                  ".card{background:#1e1e1e;max-width:440px;margin:28px auto;padding:26px;border-radius:12px;border:1px solid #333;box-shadow:0 8px 24px rgba(0,0,0,0.5);}"
+                  "h2{color:#FFCD00;margin-top:0;font-size:21px;letter-spacing:0.5px;}"
+                  "p{color:#aaa;font-size:13px;line-height:1.45;margin:8px 0;}"
+                  ".badge{background:#2a2a2a;padding:6px 12px;border-radius:6px;display:inline-block;color:#FFCD00;font-family:monospace;font-size:12px;border:1px solid #444;}"
+                  ".grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0;text-align:left;}"
+                  ".stat{background:#161616;border:1px solid #2e2e2e;border-radius:8px;padding:8px 10px;}"
+                  ".stat small{display:block;color:#888;font-size:11px;text-transform:uppercase;letter-spacing:0.4px;}"
+                  ".stat strong{display:block;color:#f3f3f3;font-family:monospace;font-size:13px;margin-top:2px;}"
+                  ".ok{color:#4ade80 !important;}.err{color:#f87171 !important;}"
+                  "input[type=file]{margin:16px 0;width:100%;color:#ccc;font-size:13px;}"
+                  ".btn{border:none;padding:12px 20px;border-radius:6px;font-weight:bold;cursor:pointer;font-size:14px;width:100%;transition:0.2s;}"
+                  ".btn-primary{background:#FFCD00;color:#121212;}.btn-primary:hover{background:#e5b800;}"
+                  ".btn-danger{background:#2b1919;color:#f87171;border:1px solid #7f1d1d;margin-top:12px;}.btn-danger:hover{background:#3d1f1f;}"
                   "</style></head><body><div class='card'>"
                   "<h2>CAT 950L FIRMWARE UPDATE</h2>"
                   "<p><span class='badge'>Node 3: IoT Gateway CAN-to-MQTT</span></p>"
-                  "<p>IP Address: " + WiFi.localIP().toString() + "</p>"
-                  "<p>CAN Bus: 500 kbps (SN65HVD230)</p>"
-                  "<form method='POST' action='/update' enctype='multipart/form-data'>"
-                  "<input type='file' name='update' accept='.bin' required><br>"
-                  "<input type='submit' value='Flash Firmware (.bin)'>"
-                  "</form></div></body></html>";
+                  "<p>IP: " + WiFi.localIP().toString() + " &middot; CAN 500 kbps</p>"
+                  "<div class='grid'>"
+                  "<div class='stat'><small>Uptime</small><strong id='st-up'>" + String(upBuf) + "</strong></div>"
+                  "<div class='stat'><small>Wi-Fi RSSI</small><strong id='st-rssi'>" + String((int)snap.rssi) + " dBm</strong></div>"
+                  "<div class='stat'><small>Free Heap</small><strong id='st-heap'>" + String((unsigned long)freeKb) + " KB</strong></div>"
+                  "<div class='stat'><small>CAN Bus</small><strong id='st-can' class='" + String(diag.canBusOk ? "ok" : "err") + "'>" + String(diag.canFps) + " fps (" + String(canStatus) + ")</strong></div>"
+                  "<div class='stat'><small>MQTT EMQX</small><strong id='st-mqtt' class='" + String(snap.mqttConnected ? "ok" : "err") + "'>" + String(mqttStatus) + "</strong></div>"
+                  "<div class='stat'><small>Publish / Err</small><strong id='st-pub'>" + String((unsigned long)snap.txCount) + " / " + String((unsigned long)diag.errCount) + "</strong></div>"
+                  "</div>"
+                  "<form id='ota-form' method='POST' action='/update' enctype='multipart/form-data'>"
+                  "<input type='file' name='update' accept='.bin' required>"
+                  "<input class='btn btn-primary' type='submit' value='Flash Firmware (.bin)'>"
+                  "</form>"
+                  "<form method='POST' action='/reboot' onsubmit=\"return confirm('Restart ESP32 Node 3 sekarang?');\">"
+                  "<button class='btn btn-danger' type='submit'>Reboot ESP32</button>"
+                  "</form></div>"
+                  "<script>"
+                  "let busy=false;"
+                  "async function pollStatus(){"
+                  "if(busy)return;"
+                  "try{"
+                  "const r=await fetch('/status',{cache:'no-store'});"
+                  "if(!r.ok)return;"
+                  "const d=await r.json();"
+                  "document.getElementById('st-up').textContent=d.uptime;"
+                  "document.getElementById('st-rssi').textContent=d.rssi+' dBm';"
+                  "document.getElementById('st-heap').textContent=d.heapKb+' KB';"
+                  "const c=document.getElementById('st-can');"
+                  "c.textContent=d.canFps+' fps ('+d.canStatus+')';"
+                  "c.className=d.canOk?'ok':'err';"
+                  "const m=document.getElementById('st-mqtt');"
+                  "m.textContent=d.mqttOk?'ONLINE':'OFFLINE';"
+                  "m.className=d.mqttOk?'ok':'err';"
+                  "document.getElementById('st-pub').textContent=d.pub+' / '+d.err;"
+                  "}catch(e){}"
+                  "}"
+                  "const t=setInterval(pollStatus,1000);"
+                  "document.getElementById('ota-form').addEventListener('submit',()=>{busy=true;clearInterval(t);});"
+                  "</script></body></html>";
     otaServer.send(200, "text/html", html);
+  });
+
+  otaServer.on("/status", HTTP_GET, []() {
+    GatewayStatusSnapshot snap;
+    GatewayDiagMetrics diag;
+    portENTER_CRITICAL(&gwStatusMux);
+    snap = gwStatus;
+    diag = gwDiag;
+    portEXIT_CRITICAL(&gwStatusMux);
+
+    uint32_t upSec = millis() / 1000UL;
+    char upBuf[16];
+    snprintf(upBuf, sizeof(upBuf), "%02lu:%02lu:%02lu",
+             (unsigned long)((upSec / 3600UL) % 100UL),
+             (unsigned long)((upSec % 3600UL) / 60UL),
+             (unsigned long)(upSec % 60UL));
+
+    uint32_t freeKb = ESP.getFreeHeap() / 1024UL;
+    const char *canStatus = diag.canBusOk ? (diag.canActive ? "BUS-OK" : "IDLE") : "BUS-OFF";
+
+    char jsonBuf[220];
+    snprintf(jsonBuf, sizeof(jsonBuf),
+             "{\"uptime\":\"%s\",\"rssi\":%d,\"heapKb\":%lu,\"canFps\":%u,\"canOk\":%s,\"canStatus\":\"%s\",\"mqttOk\":%s,\"pub\":%lu,\"err\":%lu}",
+             upBuf, (int)snap.rssi, (unsigned long)freeKb, (unsigned int)diag.canFps,
+             diag.canBusOk ? "true" : "false", canStatus,
+             snap.mqttConnected ? "true" : "false",
+             (unsigned long)snap.txCount, (unsigned long)diag.errCount);
+
+    otaServer.sendHeader("Cache-Control", "no-store");
+    otaServer.sendHeader("Connection", "close");
+    otaServer.send(200, "application/json", jsonBuf);
+  });
+
+  otaServer.on("/reboot", HTTP_POST, []() {
+    otaServer.sendHeader("Connection", "close");
+    otaServer.send(200, "text/html",
+                   "<!DOCTYPE html><html><head><meta charset='utf-8'><meta http-equiv='refresh' content='6;url=/'>"
+                   "<style>body{font-family:Segoe UI,sans-serif;background:#121212;color:#FFCD00;text-align:center;padding:60px;}</style></head>"
+                   "<body><h3>Me-restart ESP32 Node 3...</h3><p style='color:#aaa'>Halaman akan memuat ulang otomatis dalam 6 detik.</p></body></html>");
+    Serial.println("[WebOTA] Perintah reboot diterima via web. Me-restart ESP32...");
+    delay(500);
+    ESP.restart();
   });
 
   otaServer.on("/update", HTTP_POST, []() {
@@ -374,17 +594,24 @@ void setupOTA() {
     if (upload.status == UPLOAD_FILE_START) {
       Serial.printf("[WebOTA] Update file: %s\n", upload.filename.c_str());
       digitalWrite(PIN_STATUS_LED, LOW);
+      setOtaStart(false);
       if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+        setOtaFinish(false);
         Update.printError(Serial);
       }
     } else if (upload.status == UPLOAD_FILE_WRITE) {
       if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+        setOtaFinish(false);
         Update.printError(Serial);
+      } else {
+        setOtaProgress(0, upload.totalSize + upload.currentSize);
       }
     } else if (upload.status == UPLOAD_FILE_END) {
       if (Update.end(true)) {
+        setOtaFinish(true);
         Serial.printf("[WebOTA] Update Selesai: %u bytes. Restarting...\n", upload.totalSize);
       } else {
+        setOtaFinish(false);
         Update.printError(Serial);
       }
     }
@@ -420,6 +647,7 @@ void mqttNetworkTask(void *pvParameters) {
 
   // 3. Callback saat ESP32 membuka Hotspot Konfigurasi sementara
   wm.setAPCallback([](WiFiManager *myWiFiManager) {
+    setApModeActive(true);
     Serial.println("\n=======================================================");
     Serial.println("  [WIFI] Wi-Fi lama tidak ditemukan / Sinyal tidak terjangkau.");
     Serial.println("  [WIFI] Hotspot Konfigurasi Sementara KINI AKTIF!");
@@ -442,6 +670,7 @@ void mqttNetworkTask(void *pvParameters) {
     Serial.println("[WIFI] Gagal terhubung ke Wi-Fi dan waktu portal habis (timeout). Me-restart ESP32...");
     ESP.restart();
   }
+  setApModeActive(false);
 
   // Cetak laporan lengkap status Wi-Fi ke Serial Monitor
   Serial.println("\n=======================================================");
@@ -464,6 +693,7 @@ void mqttNetworkTask(void *pvParameters) {
   mqttClient.setKeepAlive(15);
 
   connectMQTT();
+  setBootDone();
 
   IngestedTelemetry packet;
   unsigned long lastSnapshotRefresh = 0;
@@ -486,6 +716,7 @@ void mqttNetworkTask(void *pvParameters) {
       digitalWrite(PIN_STATUS_LED, LOW);
       updateGatewaySnapshot(false);
       connectMQTT();
+  setBootDone();
     }
 
     // Ambil paket telemetri TERBARU dari antrean Core 1 (kuras paket lama jika ada antrean)
@@ -500,10 +731,12 @@ void mqttNetworkTask(void *pvParameters) {
 
       if (pubSuccess) {
         totalTelemetrySent++;
+        recordMqttPublishResult(true);
         updateGatewaySnapshot(true);
         Serial.printf("[MQTT QoS 1] Telemetri terkirim (%lu): %s\n",
                       (unsigned long)totalTelemetrySent, packet.jsonString);
       } else {
+        recordMqttPublishResult(false);
         Serial.println("[MQTT QoS 1] Gagal mem-publish telemetri.");
       }
 
@@ -515,8 +748,12 @@ void mqttNetworkTask(void *pvParameters) {
                  (packet.state == 3) ? "CRITICAL_ALARM" : "WARNING_ALERT",
                  packet.jsonString, millis());
 
-        mqttClient.publish(TOPIC_ALERTS, alertMsg, false, 1);
+        if (mqttClient.publish(TOPIC_ALERTS, alertMsg, false, 1)) {
+          triggerAlertPopup(packet.state);
+        }
         Serial.printf("[MQTT QoS 1 ALERT] Alert Terkirim: %s\n", alertMsg);
+      } else {
+        resetAlertPopupState(packet.state);
       }
     }
 
@@ -545,6 +782,7 @@ void canIngestionTask(void *pvParameters) {
 
   bool hasReceivedCan = false;
   unsigned long lastCanRxTime = 0;
+  unsigned long lastRealCanRxTime = 0;
   unsigned long lastForwardTime = 0;
   unsigned long lastRequestTime = 0;
   unsigned long lastWatchdogCheck = 0;
@@ -552,6 +790,10 @@ void canIngestionTask(void *pvParameters) {
   unsigned long lastGwNetTx = 0;
   unsigned long lastGwSsidTx = 0;
   bool ssidSentOnConnect = false;
+  uint16_t canRxFrameWindow = 0;
+  uint16_t currentCanFps = 0;
+  bool currentCanBusOk = true;
+  unsigned long lastFpsCalcTime = millis();
 
   while (true) {
     unsigned long now = millis();
@@ -578,6 +820,7 @@ void canIngestionTask(void *pvParameters) {
       }
 
       if (rx_msg.data_length_code >= 8) {
+        bool validTelemetryFrame = true;
         switch (pgn) {
           case PGN_EEC1: { // 61444 (0xF004) - Engine Speed (SPN 190: 0.125 rpm/bit)
             uint16_t raw_j_rpm = (uint16_t)rx_msg.data[3] | ((uint16_t)rx_msg.data[4] << 8);
@@ -620,7 +863,16 @@ void canIngestionTask(void *pvParameters) {
             break;
           }
           default:
+            validTelemetryFrame = false;
             break;
+        }
+        if (validTelemetryFrame) {
+          canRxFrameWindow++;
+          lastRealCanRxTime = now;
+          if (!currentCanBusOk) {
+            currentCanBusOk = true;
+            updateCanDiag(currentCanFps, true, true, lastRealCanRxTime);
+          }
         }
       }
     }
@@ -697,14 +949,451 @@ void canIngestionTask(void *pvParameters) {
                         (status.rx_error_counter > 64);
         bool rxTimeout = hasReceivedCan && (now - lastCanRxTime > 800);
 
+        // Latch fault hingga frame CAN valid benar-benar masuk kembali (cegah OLED bolak-balik)
+        if (busError) {
+          currentCanBusOk = false;
+        }
+
         if (busError || rxTimeout) {
           resetTWAI();
           lastCanRxTime = now;
         }
       }
+      bool canLive = hasReceivedCan && (now - lastRealCanRxTime <= 1500);
+      updateCanDiag(currentCanFps, currentCanBusOk, canLive, lastRealCanRxTime);
+    }
+
+    // 5. Hitung laju frame CAN (fps) setiap 1 detik untuk diagnostik OLED
+    if (now - lastFpsCalcTime >= 1000) {
+      lastFpsCalcTime = now;
+      currentCanFps = canRxFrameWindow;
+      canRxFrameWindow = 0;
+      bool canLive = hasReceivedCan && (now - lastRealCanRxTime <= 1500);
+      updateCanDiag(currentCanFps, currentCanBusOk, canLive, lastRealCanRxTime);
     }
 
     vTaskDelay(pdMS_TO_TICKS(5));
+  }
+}
+
+// ------------------------------------------------------------------------------
+// HELPER RENDERING OLED I2C 128x64 (DUAL-COLOR ALIGNED: Y=0..15 HEADER, Y=16..63 BODY)
+// ------------------------------------------------------------------------------
+static void drawWifiBars(int x, int y, bool connected, int8_t rssi) {
+  if (!connected) {
+    oled.drawLine(x + 2, y + 2, x + 10, y + 10, SSD1306_WHITE);
+    oled.drawLine(x + 10, y + 2, x + 2, y + 10, SSD1306_WHITE);
+    return;
+  }
+  uint8_t bars = 1;
+  if (rssi >= -60) bars = 4;
+  else if (rssi >= -70) bars = 3;
+  else if (rssi >= -80) bars = 2;
+
+  for (uint8_t i = 0; i < 4; i++) {
+    int barH = 3 + i * 2;
+    int bx = x + i * 4;
+    int by = y + (10 - barH);
+    if (i < bars) {
+      oled.fillRect(bx, by, 3, barH, SSD1306_WHITE);
+    } else {
+      oled.drawRect(bx, by, 3, barH, SSD1306_WHITE);
+    }
+  }
+}
+
+static void drawOledHeader(const char *title, bool wifiConn, int8_t rssi,
+                           bool heartbeatOn, uint8_t pageIdx, bool invertedTitle,
+                           int dividerWidth) {
+  if (invertedTitle) {
+    oled.fillRect(0, 0, 74, 13, SSD1306_WHITE);
+    oled.setTextColor(SSD1306_BLACK);
+    oled.setCursor(3, 3);
+    oled.print(title);
+    oled.setTextColor(SSD1306_WHITE);
+  } else {
+    oled.setTextColor(SSD1306_WHITE);
+    oled.setCursor(0, 3);
+    oled.print(title);
+  }
+
+  drawWifiBars(78, 1, wifiConn, rssi);
+
+  // Heartbeat dot (berkedip penuh saat MQTT publish sukses)
+  if (heartbeatOn) {
+    oled.fillCircle(101, 6, 3, SSD1306_WHITE);
+  } else {
+    oled.drawCircle(101, 6, 3, SSD1306_WHITE);
+  }
+
+  // Indikator halaman (2 titik di pojok kanan atas)
+  if (pageIdx == 0) {
+    oled.fillCircle(114, 6, 2, SSD1306_WHITE);
+    oled.drawCircle(122, 6, 2, SSD1306_WHITE);
+  } else {
+    oled.drawCircle(114, 6, 2, SSD1306_WHITE);
+    oled.fillCircle(122, 6, 2, SSD1306_WHITE);
+  }
+
+  if (dividerWidth > OLED_WIDTH) dividerWidth = OLED_WIDTH;
+  if (dividerWidth > 0) {
+    oled.drawFastHLine(0, 15, dividerWidth, SSD1306_WHITE);
+  }
+}
+
+static void drawAlertToast(uint8_t state) {
+  // Kotak pop-up mengambang di atas area body (x=8..119, y=20..55)
+  oled.fillRect(8, 20, 112, 36, SSD1306_BLACK);
+  oled.drawRect(8, 20, 112, 36, SSD1306_WHITE);
+  oled.drawRect(10, 22, 108, 32, SSD1306_WHITE);
+
+  // Header toast inverted
+  oled.fillRect(10, 22, 108, 11, SSD1306_WHITE);
+  oled.setTextColor(SSD1306_BLACK);
+  oled.setCursor(28, 24);
+  oled.print("! ALERT TX !");
+  oled.setTextColor(SSD1306_WHITE);
+
+  const char *label = (state == 3) ? "CRITICAL ALARM" : "WARNING ALERT";
+  int labelW = (int)strlen(label) * 6;
+  oled.setCursor((OLED_WIDTH - labelW) / 2, 36);
+  oled.print(label);
+
+  oled.setCursor(19, 45);
+  oled.print("SENT -> /alerts");
+}
+
+static void drawFlowNode(int x, int y, int w, int h, const char *label, bool alert) {
+  if (alert) {
+    oled.fillRoundRect(x, y, w, h, 2, SSD1306_WHITE);
+    oled.setTextColor(SSD1306_BLACK);
+  } else {
+    oled.drawRoundRect(x, y, w, h, 2, SSD1306_WHITE);
+    oled.setTextColor(SSD1306_WHITE);
+  }
+  int textW = (int)strlen(label) * 6;
+  oled.setCursor(x + (w - textW) / 2, y + 2);
+  oled.print(label);
+  oled.setTextColor(SSD1306_WHITE);
+}
+
+static void drawFlowArrows(int x, int y, bool active, uint8_t phase) {
+  if (!active) {
+    oled.drawLine(x + 4, y + 2, x + 10, y + 8, SSD1306_WHITE);
+    oled.drawLine(x + 10, y + 2, x + 4, y + 8, SSD1306_WHITE);
+    return;
+  }
+  for (uint8_t i = 0; i < 3; i++) {
+    int ax = x + i * 5;
+    int ay = y + 5;
+    if (i == phase) {
+      oled.fillTriangle(ax, ay - 3, ax, ay + 3, ax + 3, ay, SSD1306_WHITE);
+    } else {
+      oled.drawLine(ax, ay - 2, ax + 2, ay, SSD1306_WHITE);
+      oled.drawLine(ax + 2, ay, ax, ay + 2, SSD1306_WHITE);
+    }
+  }
+}
+
+static void drawMeterBar(int x, int y, int w, int h, uint8_t pct) {
+  if (pct > 100) pct = 100;
+  oled.drawRect(x, y, w, h, SSD1306_WHITE);
+  int fillW = ((w - 2) * pct) / 100;
+  if (fillW > 0) {
+    oled.fillRect(x + 1, y + 1, fillW, h - 2, SSD1306_WHITE);
+  }
+}
+
+static void formatUptime(uint32_t ms, char *out, size_t outSize) {
+  uint32_t sec = ms / 1000UL;
+  uint32_t hrs = (sec / 3600UL) % 100UL;
+  uint32_t mins = (sec % 3600UL) / 60UL;
+  uint32_t s = sec % 60UL;
+  snprintf(out, outSize, "%02lu:%02lu:%02lu",
+           (unsigned long)hrs, (unsigned long)mins, (unsigned long)s);
+}
+
+// ------------------------------------------------------------------------------
+// TASK CORE 1 (PRIORITAS 1): OLED I2C 2-HALAMAN AUTO-CYCLE & ALERT OVERRIDE
+// ------------------------------------------------------------------------------
+void oledDisplayTask(void *pvParameters) {
+  Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN);
+  Wire.setClock(400000);
+
+  if (!oled.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDR)) {
+    Serial.println("[OLED] SSD1306 tidak terdeteksi di 0x3C (SDA=16, SCL=17). Task OLED berhenti.");
+    vTaskDelete(NULL);
+    return;
+  }
+
+  oled.cp437(true);
+  oled.setTextSize(1);
+  oled.setTextWrap(false);
+
+  constexpr uint8_t SPARK_SAMPLES = 30;
+  uint16_t sparkBuf[SPARK_SAMPLES] = {0};
+  uint8_t sparkHead = 0;
+
+  uint8_t currentPage = 0;
+  uint8_t animPhase = 0;
+  bool isDimmed = false;
+  unsigned long lastPageSwitch = millis();
+  unsigned long lastSparkSample = millis();
+  char lineBuf[32];
+
+  while (true) {
+    unsigned long now = millis();
+
+    GatewayStatusSnapshot snap;
+    GatewayDiagMetrics diag;
+    portENTER_CRITICAL(&gwStatusMux);
+    snap = gwStatus;
+    diag = gwDiag;
+    portEXIT_CRITICAL(&gwStatusMux);
+
+    // Update sliding window sparkline tiap 1 detik
+    if (now - lastSparkSample >= 1000) {
+      lastSparkSample = now;
+      sparkBuf[sparkHead] = diag.canFps;
+      sparkHead = (sparkHead + 1) % SPARK_SAMPLES;
+    }
+
+    animPhase = (animPhase + 1) % 3;
+    bool heartbeatOn = (diag.lastPubMs > 0) && (now - diag.lastPubMs < 350);
+    bool hasAlert = diag.bootDone && (!snap.wifiConnected || !snap.mqttConnected || !diag.canBusOk);
+    bool popupActive = (diag.alertPopupUntilMs > 0) && ((int32_t)(diag.alertPopupUntilMs - now) > 0);
+
+    // Auto-Dim Anti Burn-In: redup jika CAN idle >= 1 menit (60.000 ms)
+    uint32_t idleMs = (diag.lastCanRxMs > 0) ? (now - diag.lastCanRxMs) : now;
+    bool shouldDim = diag.bootDone && !diag.otaActive && !diag.apModeActive &&
+                     !hasAlert && !popupActive && (idleMs >= 60000UL);
+    if (shouldDim != isDimmed) {
+      isDimmed = shouldDim;
+      oled.dim(isDimmed);
+    }
+
+    // Auto-cycle 2 halaman setiap 5 detik (pause otomatis saat ada alert/OTA/AP)
+    if (!diag.otaActive && !hasAlert && !diag.apModeActive && diag.bootDone &&
+        (now - lastPageSwitch >= 5000)) {
+      lastPageSwitch = now;
+      currentPage = (currentPage + 1) % 2;
+    }
+
+    int cycleLineW = (int)constrain(((now - lastPageSwitch) * (unsigned long)OLED_WIDTH) / 5000UL,
+                                    0UL, (unsigned long)OLED_WIDTH);
+
+    oled.clearDisplay();
+    oled.setTextColor(SSD1306_WHITE);
+
+    if (diag.otaActive) {
+      // MODE LAYAR PROGRESS OTA REAL-TIME (ARDUINOTA & WEBOTA)
+      oled.fillRect(0, 0, OLED_WIDTH, 13, SSD1306_WHITE);
+      oled.setTextColor(SSD1306_BLACK);
+      const char *otaTitle = diag.otaDone
+                                 ? (diag.otaError ? "OTA FAILED!" : "OTA COMPLETE")
+                                 : "OTA FLASHING";
+      int titleW = (int)strlen(otaTitle) * 6;
+      oled.setCursor((OLED_WIDTH - titleW) / 2, 3);
+      oled.print(otaTitle);
+      oled.setTextColor(SSD1306_WHITE);
+      oled.drawFastHLine(0, 15, OLED_WIDTH, SSD1306_WHITE);
+
+      if (diag.otaDone) {
+        drawMeterBar(4, 24, 120, 12, diag.otaError ? 0 : 100);
+        oled.setCursor(diag.otaError ? 16 : 22, 44);
+        oled.print(diag.otaError ? "UPDATE ERROR!" : "REBOOTING...");
+      } else if (diag.otaKnownTotal) {
+        drawMeterBar(4, 24, 120, 12, diag.otaPercent);
+        snprintf(lineBuf, sizeof(lineBuf), "Progress: %u%%", (unsigned int)diag.otaPercent);
+        oled.setCursor(22, 42);
+        oled.print(lineBuf);
+        snprintf(lineBuf, sizeof(lineBuf), "%lu KB received",
+                 (unsigned long)(diag.otaBytes / 1024UL));
+        oled.setCursor(16, 53);
+        oled.print(lineBuf);
+      } else {
+        // WebOTA (total size tidak diketahui sebelumnya): bar animasi + KB
+        oled.drawRect(4, 24, 120, 12, SSD1306_WHITE);
+        int sweepX = 6 + (int)((now / 40UL) % 88UL);
+        oled.fillRect(sweepX, 26, 28, 8, SSD1306_WHITE);
+        snprintf(lineBuf, sizeof(lineBuf), "WebOTA: %lu KB",
+                 (unsigned long)(diag.otaBytes / 1024UL));
+        oled.setCursor(18, 43);
+        oled.print(lineBuf);
+        oled.setCursor(16, 54);
+        oled.print("Jangan matikan!");
+      }
+    } else if (diag.apModeActive) {
+      // MODE HOTSPOT KONFIGURASI WIFIMANAGER
+      oled.fillRect(0, 0, OLED_WIDTH, 13, SSD1306_WHITE);
+      oled.setTextColor(SSD1306_BLACK);
+      oled.setCursor(18, 3);
+      oled.print("WIFI SETUP AP");
+      oled.setTextColor(SSD1306_WHITE);
+      oled.drawFastHLine(0, 15, OLED_WIDTH, SSD1306_WHITE);
+
+      oled.setCursor(0, 20);
+      oled.print("AP:CAT950L-Gateway-AP");
+      oled.setCursor(0, 32);
+      oled.print("PASS: (OPEN / NONE)");
+      oled.setCursor(0, 44);
+      oled.print("URL : 192.168.4.1");
+      oled.setCursor(0, 55);
+      oled.print("Buka browser di HP");
+    } else if (!diag.bootDone && now < 12000) {
+      // BOOT SPLASH SCREEN
+      oled.setCursor(16, 3);
+      oled.print("GATEWAY INIT...");
+      oled.drawFastHLine(0, 15, OLED_WIDTH, SSD1306_WHITE);
+
+      oled.setCursor(4, 20);
+      oled.print(diag.canBusOk ? "CAN TWAI : OK" : "CAN TWAI : INIT");
+      oled.setCursor(4, 31);
+      oled.print(snap.wifiConnected ? "WIFI STA : OK" : "WIFI STA : ...");
+      oled.setCursor(4, 42);
+      oled.print(snap.mqttConnected ? "MQTT EMQX: OK" : "MQTT EMQX: ...");
+
+      uint8_t pct = 25;
+      if (diag.canBusOk) pct += 25;
+      if (snap.wifiConnected) pct += 25;
+      if (snap.mqttConnected) pct += 25;
+      drawMeterBar(4, 54, 120, 8, pct);
+    } else if (hasAlert) {
+      // ALERT OVERRIDE BANNER
+      drawOledHeader("GW ALERT", snap.wifiConnected, snap.rssi, heartbeatOn, currentPage, true, OLED_WIDTH);
+
+      const char *alertMsg = "LINK FAULT";
+      if (!snap.wifiConnected) alertMsg = "WIFI DISCONNECTED";
+      else if (!snap.mqttConnected) alertMsg = "MQTT RECONNECTING";
+      else if (!diag.canBusOk) alertMsg = "CAN BUS-OFF FAULT";
+
+      bool blinkInvert = ((now / 500) % 2) == 0;
+      if (blinkInvert) {
+        oled.fillRect(0, 18, OLED_WIDTH, 13, SSD1306_WHITE);
+        oled.setTextColor(SSD1306_BLACK);
+      } else {
+        oled.drawRect(0, 18, OLED_WIDTH, 13, SSD1306_WHITE);
+        oled.setTextColor(SSD1306_WHITE);
+      }
+      int msgW = (int)strlen(alertMsg) * 6;
+      oled.setCursor((OLED_WIDTH - msgW) / 2, 21);
+      oled.print(alertMsg);
+      oled.setTextColor(SSD1306_WHITE);
+
+      snprintf(lineBuf, sizeof(lineBuf), "CAN:%ufps %s",
+               (unsigned int)diag.canFps, diag.canBusOk ? "OK" : "ERR");
+      oled.setCursor(0, 35);
+      oled.print(lineBuf);
+
+      snprintf(lineBuf, sizeof(lineBuf), "RSSI:%ddBm ERR:%lu",
+               (int)snap.rssi, (unsigned long)diag.errCount);
+      oled.setCursor(0, 45);
+      oled.print(lineBuf);
+
+      char upStr[12];
+      formatUptime(now, upStr, sizeof(upStr));
+      snprintf(lineBuf, sizeof(lineBuf), "UP:%s  PUB:%lu",
+               upStr, (unsigned long)snap.txCount);
+      oled.setCursor(0, 55);
+      oled.print(lineBuf);
+    } else if (currentPage == 0) {
+      // HALAMAN 1: LIVE FLOW & TRAFFIC
+      drawOledHeader("LIVE FLOW", snap.wifiConnected, snap.rssi, heartbeatOn, 0, false, cycleLineW);
+
+      // Diagram aliran paket animasi: [CAN] >>> [GW] >>> [EMQX]
+      drawFlowNode(2, 18, 28, 11, "CAN", !diag.canBusOk || !diag.canActive);
+      drawFlowArrows(33, 18, diag.canBusOk && diag.canActive, animPhase);
+      drawFlowNode(50, 18, 22, 11, "GW", false);
+      drawFlowArrows(75, 18, snap.mqttConnected, animPhase);
+      drawFlowNode(92, 18, 34, 11, "EMQX", !snap.mqttConnected);
+
+      // Baris status ringkas di bawah diagram
+      snprintf(lineBuf, sizeof(lineBuf), "%ufps", (unsigned int)diag.canFps);
+      oled.setCursor(2, 31);
+      oled.print(lineBuf);
+
+      oled.setCursor(44, 31);
+      oled.print(diag.canBusOk ? (diag.canActive ? "BUS-OK" : "IDLE") : "BUS-OFF");
+
+      oled.setCursor(100, 31);
+      oled.print(snap.mqttConnected ? "QoS1" : "OFF");
+
+      // Mini Sparkline Traffic (y = 40..53, tinggi 14px)
+      uint16_t peak = 30;
+      for (uint8_t i = 0; i < SPARK_SAMPLES; i++) {
+        if (sparkBuf[i] > peak) peak = sparkBuf[i];
+      }
+      oled.drawFastHLine(4, 53, 120, SSD1306_WHITE);
+      for (uint8_t i = 0; i < SPARK_SAMPLES; i++) {
+        uint8_t idx = (sparkHead + i) % SPARK_SAMPLES;
+        int barH = (int)((uint32_t)sparkBuf[idx] * 12UL / peak);
+        if (barH > 12) barH = 12;
+        if (barH > 0) {
+          oled.fillRect(4 + i * 4, 53 - barH, 3, barH, SSD1306_WHITE);
+        }
+      }
+
+      // Footer counter PUB & ERR
+      snprintf(lineBuf, sizeof(lineBuf), "PUB:%lu", (unsigned long)snap.txCount);
+      oled.setCursor(0, 56);
+      oled.print(lineBuf);
+
+      snprintf(lineBuf, sizeof(lineBuf), "ERR:%lu", (unsigned long)diag.errCount);
+      int errX = OLED_WIDTH - (int)strlen(lineBuf) * 6;
+      oled.setCursor(errX, 56);
+      oled.print(lineBuf);
+
+      if (popupActive) {
+        drawAlertToast(diag.lastAlertState);
+      }
+    } else {
+      // HALAMAN 2: NETWORK & SYSTEM HEALTH
+      drawOledHeader("SYS & NET", snap.wifiConnected, snap.rssi, heartbeatOn, 1, false, cycleLineW);
+
+      // IP Lokal penuh
+      if (snap.wifiConnected) {
+        snprintf(lineBuf, sizeof(lineBuf), "IP  :%u.%u.%u.%u",
+                 snap.ip[0], snap.ip[1], snap.ip[2], snap.ip[3]);
+      } else {
+        snprintf(lineBuf, sizeof(lineBuf), "IP  :DISCONNECTED");
+      }
+      oled.setCursor(0, 19);
+      oled.print(lineBuf);
+
+      // RSSI + Bar Meter (-100..-40 dBm -> 0..100%)
+      snprintf(lineBuf, sizeof(lineBuf), "RSSI:%ddBm", (int)snap.rssi);
+      oled.setCursor(0, 30);
+      oled.print(lineBuf);
+      int rssiPct = snap.wifiConnected ? constrain((snap.rssi + 100) * 100 / 60, 0, 100) : 0;
+      drawMeterBar(72, 31, 54, 7, (uint8_t)rssiPct);
+
+      // Free Heap + Bar Meter (referensi ~320KB total heap ESP32)
+      uint32_t freeKb = ESP.getFreeHeap() / 1024UL;
+      snprintf(lineBuf, sizeof(lineBuf), "HEAP:%luKB", (unsigned long)freeKb);
+      oled.setCursor(0, 41);
+      oled.print(lineBuf);
+      uint8_t heapPct = (uint8_t)constrain((int)(freeKb * 100UL / 320UL), 0, 100);
+      drawMeterBar(72, 42, 54, 7, heapPct);
+
+      // Uptime + Status Broker
+      char upStr[12];
+      formatUptime(now, upStr, sizeof(upStr));
+      snprintf(lineBuf, sizeof(lineBuf), "UP:%s", upStr);
+      oled.setCursor(0, 54);
+      oled.print(lineBuf);
+
+      const char *mqStr = snap.mqttConnected ? "EMQX OK" : "RETRY";
+      int mqX = OLED_WIDTH - (int)strlen(mqStr) * 6;
+      oled.setCursor(mqX, 54);
+      oled.print(mqStr);
+
+      if (popupActive) {
+        drawAlertToast(diag.lastAlertState);
+      }
+    }
+
+    oled.display();
+    vTaskDelay(pdMS_TO_TICKS(200));
   }
 }
 
@@ -737,6 +1426,10 @@ void setup() {
   // 2. Task Ingestion TWAI CAN pada CORE 1
   xTaskCreatePinnedToCore(canIngestionTask, "CAN_Ingestion_Task", 4096,
                           NULL, 2, NULL, 1);
+
+  // 3. Task Layar Diagnostik OLED I2C pada CORE 1 (Prioritas 1 agar non-blocking)
+  xTaskCreatePinnedToCore(oledDisplayTask, "OLED_Display_Task", 4096,
+                          NULL, 1, NULL, 1);
 }
 
 // ------------------------------------------------------------------------------
