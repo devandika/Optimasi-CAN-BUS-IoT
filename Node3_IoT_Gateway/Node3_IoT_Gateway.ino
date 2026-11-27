@@ -73,7 +73,7 @@ const char *mqtt_host = "broker.emqx.io"; // Atau host EMQX Cloud: "[EMQX_BROKER
 const int mqtt_port = 1883;               // Port TCP standar (atau 8883 untuk TLS)
 const char *mqtt_user = "emqx";           // Kredensial autentikasi EMQX
 const char *mqtt_pass = "public";         // Password EMQX
-const char *mqtt_client_id = "ESP32_CAT950L_Gateway";
+char mqtt_client_id[40] = "ESP32_CAT950L_Gateway"; // Diisi unik berbasis MAC saat boot
 
 // TOPIK MQTT
 const char *TOPIC_TELEMETRY = "cat950l/telemetry";
@@ -380,8 +380,8 @@ uint8_t getVoltState(float val) {
 // FUNGSI KONEKSI MQTT DENGAN LAST WILL AND TESTAMENT (LWT)
 // ------------------------------------------------------------------------------
 void connectMQTT() {
-  Serial.print("[MQTT] Menghubungkan ke EMQX Broker: ");
-  Serial.println(mqtt_host);
+  Serial.printf("[MQTT] Menghubungkan ke %s:%d (clientId=%s)\n",
+                mqtt_host, mqtt_port, mqtt_client_id);
 
   // Pasang Last Will and Testament (LWT) pada topik status (QoS 1, Retained true)
   mqttClient.setWill(TOPIC_STATUS,
@@ -391,24 +391,36 @@ void connectMQTT() {
   updateGatewaySnapshot(false);
   unsigned long lastWifiReconnect = 0;
 
-  while (WiFi.status() != WL_CONNECTED ||
-         !mqttClient.connect(mqtt_client_id, mqtt_user, mqtt_pass)) {
-    Serial.print(".");
-    digitalWrite(PIN_STATUS_LED, !digitalRead(PIN_STATUS_LED)); // Kedip cepat saat mencoba konek
-    unsigned long nowRetry = millis();
-    if (WiFi.status() != WL_CONNECTED && (nowRetry - lastWifiReconnect >= 10000)) {
-      lastWifiReconnect = nowRetry;
-      WiFi.reconnect();
+  while (true) {
+    if (WiFi.status() == WL_CONNECTED) {
+      netClient.stop(); // Bersihkan socket TCP lama sebelum retry
+      if (mqttClient.connect(mqtt_client_id, mqtt_user, mqtt_pass)) {
+        break;
+      }
+      Serial.printf("[MQTT] Gagal connect (err=%d, rc=%d), retry 2s...\n",
+                    (int)mqttClient.lastError(), (int)mqttClient.returnCode());
+    } else {
+      unsigned long nowRetry = millis();
+      if (nowRetry - lastWifiReconnect >= 10000) {
+        lastWifiReconnect = nowRetry;
+        WiFi.reconnect();
+      }
     }
+
+    digitalWrite(PIN_STATUS_LED, !digitalRead(PIN_STATUS_LED)); // Kedip saat mencoba konek
     updateGatewaySnapshot(false);
-    if (otaInitialized) {
-      ArduinoOTA.handle();
-      otaServer.handleClient();
+
+    // Jeda 2 detik antar retry sambil tetap melayani OTA
+    for (int i = 0; i < 20; i++) {
+      if (otaInitialized) {
+        ArduinoOTA.handle();
+        otaServer.handleClient();
+      }
+      vTaskDelay(pdMS_TO_TICKS(100));
     }
-    vTaskDelay(pdMS_TO_TICKS(1000));
   }
 
-  Serial.println("\n[MQTT] Terhubung Berhasil ke EMQX Cloud!");
+  Serial.println("[MQTT] Terhubung Berhasil ke EMQX Broker!");
   digitalWrite(PIN_STATUS_LED, HIGH); // LED solid menandakan online
 
   // Publikasikan status ONLINE dengan QoS 1 & Retained true
@@ -688,9 +700,13 @@ void mqttNetworkTask(void *pvParameters) {
   otaInitialized = true;
   updateGatewaySnapshot(false);
 
-  // Konfigurasi Klien MQTT.h
+  // Konfigurasi Klien MQTT.h dengan Client ID unik berbasis MAC & timeout 5 detik
+  uint64_t chipMac = ESP.getEfuseMac();
+  snprintf(mqtt_client_id, sizeof(mqtt_client_id), "ESP32_CAT950L_%06lX",
+           (unsigned long)((chipMac >> 24) & 0xFFFFFFUL));
+  netClient.setTimeout(5);
   mqttClient.begin(mqtt_host, mqtt_port, netClient);
-  mqttClient.setKeepAlive(15);
+  mqttClient.setOptions(15, true, 5000);
 
   connectMQTT();
   setBootDone();
