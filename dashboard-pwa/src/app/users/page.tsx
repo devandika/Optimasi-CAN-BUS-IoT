@@ -311,7 +311,7 @@ export default function UsersManagementPage() {
   return (
     <div className="min-h-screen w-full flex flex-col bg-canvas">
       {/* ─── Top Header Bar ─── */}
-      <header className="glass-elevated shrink-0 px-4 sm:px-6 py-3 flex items-center justify-between gap-3 z-20 border-b border-[var(--glass-border)]">
+      <header className="glass-elevated shrink-0 px-3 py-2 sm:px-6 sm:py-3 flex items-center justify-between gap-2 sm:gap-3 z-20 border-b border-[var(--glass-border)]">
         <div className="flex items-center gap-2.5 sm:gap-3">
           <button
             type="button"
@@ -366,7 +366,7 @@ export default function UsersManagementPage() {
       </header>
 
       {/* ─── Konten Utama ─── */}
-      <main className="flex-1 p-3 sm:p-6 max-w-7xl w-full mx-auto space-y-4 sm:space-y-6">
+      <main className="flex-1 p-2 sm:p-4 w-full space-y-4 sm:space-y-6">
         {/* Banner Sukses */}
         {feedbackSuccess && (
           <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs sm:text-sm font-semibold flex items-center gap-2.5 shadow-sm animate-fade-in">

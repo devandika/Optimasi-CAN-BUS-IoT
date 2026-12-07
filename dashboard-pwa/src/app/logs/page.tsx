@@ -12,13 +12,12 @@ import {
   Trash2,
   Download,
   ArrowDownToLine,
-  Radio,
-  WifiOff,
   Loader2,
   Terminal,
 } from "lucide-react";
 import { useAuth } from "@/lib/authContext";
 import { createBrowserMqttClient } from "@/lib/mqttClient";
+import { ConnectionStatus } from "@/components/ConnectionStatus";
 import { SideMenu } from "@/components/SideMenu";
 import { ChangePasswordModal } from "@/components/ChangePasswordModal";
 
@@ -28,6 +27,7 @@ interface BrokerConfig {
   username: string;
   password: string;
   topicTelemetry: string;
+  topicStatus: string;
 }
 
 interface CanRawRow {
@@ -73,6 +73,8 @@ const DEFAULT_BROKER: BrokerConfig = {
     "",
   topicTelemetry:
     process.env.NEXT_PUBLIC_MQTT_TOPIC_TELEMETRY || "cat950l/telemetry",
+  topicStatus:
+    process.env.NEXT_PUBLIC_MQTT_TOPIC_STATUS || "cat950l/status",
 };
 
 const MAX_BUFFER_ROWS = 600;
@@ -104,6 +106,10 @@ export default function CanRawLogsPage() {
 
   const [broker, setBroker] = useState<BrokerConfig>(DEFAULT_BROKER);
   const [mqttConnected, setMqttConnected] = useState(false);
+  const [gatewayOnline, setGatewayOnline] = useState(false);
+  const [secondsSinceData, setSecondsSinceData] = useState<number | null>(null);
+  const [packetCount, setPacketCount] = useState(0);
+
   const [rows, setRows] = useState<CanRawRow[]>([]);
   const [paused, setPaused] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -112,6 +118,8 @@ export default function CanRawLogsPage() {
   const [activeProto, setActiveProto] = useState<"SAE" | "ISO" | null>(null);
 
   const seqRef = useRef<number>(0);
+  const lastDataMsRef = useRef<number | null>(null);
+  const packetCountRef = useRef<number>(0);
   const pausedRef = useRef<boolean>(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const mqttClientRef = useRef<MqttClient | null>(null);
@@ -125,6 +133,17 @@ export default function CanRawLogsPage() {
       router.replace("/login");
     }
   }, [authLoading, user, router]);
+
+  // Timer 1 detik untuk menghitung umur data terakhir (identik dengan Dashboard Utama)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (lastDataMsRef.current !== null) {
+        const elapsed = Math.max(0, Math.floor((Date.now() - lastDataMsRef.current) / 1000));
+        setSecondsSinceData(elapsed);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Sinkronisasi tema & konfigurasi broker + restore buffer sesi
   useEffect(() => {
@@ -148,6 +167,7 @@ export default function CanRawLogsPage() {
           username: parsed.username ?? DEFAULT_BROKER.username,
           password: savedPass || DEFAULT_BROKER.password,
           topicTelemetry: parsed.topicTelemetry || DEFAULT_BROKER.topicTelemetry,
+          topicStatus: parsed.topicStatus || DEFAULT_BROKER.topicStatus,
         });
       }
 
@@ -178,14 +198,18 @@ export default function CanRawLogsPage() {
     });
   }, []);
 
-  // Subscribe ke topik cat950l/canraw
+  const topicCanRaw = useMemo(() => {
+    const topicBase = (broker.topicTelemetry || "cat950l/telemetry").trim();
+    return topicBase.endsWith("/telemetry")
+      ? topicBase.replace(/\/telemetry$/, "/canraw")
+      : "cat950l/canraw";
+  }, [broker.topicTelemetry]);
+
+  // Subscribe ke topik cat950l/canraw & cat950l/status
   useEffect(() => {
     if (!user) return;
 
-    const topicBase = (broker.topicTelemetry || "cat950l/telemetry").trim();
-    const topicCanRaw = topicBase.endsWith("/telemetry")
-      ? topicBase.replace(/\/telemetry$/, "/canraw")
-      : "cat950l/canraw";
+    const topicStatus = (broker.topicStatus || "cat950l/status").trim();
 
     let client: MqttClient | null = null;
     try {
@@ -199,28 +223,49 @@ export default function CanRawLogsPage() {
 
       client.on("connect", () => {
         setMqttConnected(true);
-        client?.subscribe(topicCanRaw, { qos: 0 });
+        client?.subscribe([topicCanRaw, topicStatus], { qos: 0 });
       });
 
       client.on("close", () => setMqttConnected(false));
       client.on("offline", () => setMqttConnected(false));
       client.on("error", () => setMqttConnected(false));
 
-      client.on("message", (_topic, message) => {
-        if (pausedRef.current) return;
+      client.on("message", (topic, message) => {
+        const payloadStr = message.toString();
+
+        if (topic === topicStatus || topic.endsWith("/status")) {
+          try {
+            const stObj = JSON.parse(payloadStr);
+            setGatewayOnline(stObj?.status === "online");
+          } catch {
+            setGatewayOnline(payloadStr.includes("online"));
+          }
+          return;
+        }
+
+        if (topic !== topicCanRaw && !topic.endsWith("/canraw")) return;
+
         try {
-          const batch = JSON.parse(message.toString()) as IncomingRawBatch;
+          const batch = JSON.parse(payloadStr) as IncomingRawBatch;
           if (!batch || !Array.isArray(batch.f) || batch.f.length === 0) return;
+
+          const now = Date.now();
+          lastDataMsRef.current = now;
+          setSecondsSinceData(0);
+          setGatewayOnline(true);
+          packetCountRef.current += 1;
+          setPacketCount(packetCountRef.current);
+
+          if (pausedRef.current) return;
 
           const proto: "SAE" | "ISO" = batch.proto === "ISO" ? "ISO" : "SAE";
           const frameType: "EXT" | "STD" = proto === "ISO" ? "STD" : "EXT";
-          const baseTs = Date.now();
 
           const incoming: CanRawRow[] = batch.f.map((item, idx) => {
             seqRef.current += 1;
             return {
               seq: seqRef.current,
-              ts: baseTs + idx,
+              ts: now + idx,
               proto,
               frameType,
               canId: String(item.id || (proto === "ISO" ? "0x7E8" : "0x00000000")),
@@ -256,7 +301,7 @@ export default function CanRawLogsPage() {
       mqttClientRef.current = null;
       setMqttConnected(false);
     };
-  }, [user, broker]);
+  }, [user, broker, topicCanRaw]);
 
   const filteredRows = useMemo(() => {
     return rows.filter((r) => {
@@ -318,6 +363,10 @@ export default function CanRawLogsPage() {
     URL.revokeObjectURL(url);
   }, [filteredRows]);
 
+  const hasLiveData = mqttConnected && secondsSinceData !== null && secondsSinceData <= 5;
+  const btn =
+    "min-h-[34px] sm:min-h-[42px] px-2.5 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 sm:gap-2 transition-colors";
+
   if (authLoading || !user) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -327,99 +376,90 @@ export default function CanRawLogsPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-30 glass-elevated border-b border-[var(--glass-border)] px-3 sm:px-5 py-2.5">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSideMenuOpen(true)}
-              className="p-1.5 sm:p-2 rounded-lg glass-subtle hover:bg-slate-500/10 active:scale-95 transition-all text-cat-yellow min-w-[36px] min-h-[36px] flex items-center justify-center cursor-pointer"
-              aria-label="Buka Menu Navigasi"
-              title="Buka Menu"
-            >
-              <ChevronRight className="w-5 h-5 text-cat-yellow" />
-            </button>
+    <div className="min-h-screen w-full flex flex-col">
+      {/* Header (Full Width, sejajar dengan Dashboard Utama) */}
+      <header className="glass-elevated shrink-0 px-3 py-2 sm:px-6 sm:py-3 flex flex-wrap items-center justify-between gap-2 sm:gap-3 z-20 border-b border-[var(--glass-border)]">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setSideMenuOpen(true)}
+            className="p-1.5 sm:p-2 rounded-lg glass-subtle hover:bg-slate-500/10 active:scale-95 transition-all text-cat-yellow flex items-center justify-center min-w-[38px] min-h-[38px] cursor-pointer"
+            aria-label="Buka Menu Samping"
+            title="Menu Samping"
+          >
+            <ChevronRight className="w-5 h-5 text-cat-yellow" />
+          </button>
 
-            <div className="flex items-center shrink-0">
-              <img
-                src="/can-logo.png"
-                alt="CAN Logo"
-                className="h-6 sm:h-7 w-auto object-contain dark:hidden"
-              />
-              <img
-                src="/can-logo-dark.png"
-                alt="CAN Logo"
-                className="h-6 sm:h-7 w-auto object-contain hidden dark:block"
-              />
-            </div>
-
-            <div className="min-w-0">
-              <h1
-                className="font-display text-sm sm:text-base font-bold truncate leading-tight"
-                style={{ color: "var(--text-primary)" }}
-              >
-                Log Data CAN
-              </h1>
-              <p
-                className="text-[11px] truncate"
-                style={{ color: "var(--text-muted)" }}
-              >
-                CAN Trace Monitor (SAE J1939 &amp; ISO 15765-4)
-              </p>
-            </div>
+          <div className="flex items-center justify-center shrink-0">
+            <img
+              src="/can-logo.png"
+              alt="CAN Logo"
+              className="h-7 sm:h-8 w-auto object-contain dark:hidden"
+            />
+            <img
+              src="/can-logo-dark.png"
+              alt="CAN Logo"
+              className="h-7 sm:h-8 w-auto object-contain hidden dark:block"
+            />
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="min-w-0">
+            <h1
+              className="text-sm sm:text-lg lg:text-xl font-bold truncate leading-tight"
+              style={{ color: "var(--text-primary)" }}
+            >
+              Log Data CAN
+            </h1>
+            <p
+              className="text-[10px] sm:text-xs truncate"
+              style={{ color: "var(--text-muted)" }}
+            >
+              CAN Trace Monitor (SAE J1939 &amp; ISO 15765-4)
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <ConnectionStatus
+            mqttConnected={mqttConnected}
+            gatewayOnline={gatewayOnline}
+            brokerHost={broker.host}
+            topicName={topicCanRaw}
+            secondsSinceData={secondsSinceData}
+            packetCount={packetCount}
+          />
+
+          {activeProto && hasLiveData && (
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
-                mqttConnected
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                  : "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30"
+              className={`min-h-[34px] sm:min-h-[42px] px-2.5 sm:px-3 rounded-lg text-xs font-bold inline-flex items-center border ${
+                activeProto === "ISO"
+                  ? "bg-sky-500/10 text-sky-600 dark:text-sky-300 border-sky-500/30"
+                  : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
               }`}
             >
-              {mqttConnected ? (
-                <Radio className="w-3.5 h-3.5 animate-pulse" />
-              ) : (
-                <WifiOff className="w-3.5 h-3.5" />
-              )}
-              <span className="hidden sm:inline">
-                {mqttConnected ? "MQTT Terhubung" : "Terputus"}
-              </span>
+              {activeProto === "ISO" ? "ISO 11-BIT" : "SAE 29-BIT"}
             </span>
+          )}
 
-            {activeProto && (
-              <span
-                className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold border ${
-                  activeProto === "ISO"
-                    ? "bg-sky-500/10 text-sky-600 dark:text-sky-300 border-sky-500/30"
-                    : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
-                }`}
-              >
-                {activeProto === "ISO" ? "ISO 11-BIT" : "SAE 29-BIT"}
-              </span>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className={`${btn} glass-subtle cursor-pointer`}
+            style={{ color: "var(--text-primary)" }}
+            aria-label={theme === "light" ? "Ganti ke tampilan gelap" : "Ganti ke tampilan terang"}
+            title={theme === "light" ? "Tampilan gelap" : "Tampilan terang"}
+          >
+            {theme === "light" ? (
+              <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            ) : (
+              <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400" />
             )}
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="p-2 rounded-lg glass-subtle hover:bg-slate-500/10 transition-colors min-w-[36px] min-h-[36px] flex items-center justify-center cursor-pointer"
-              aria-label="Ubah Tema"
-              title="Ubah Tema"
-            >
-              {theme === "dark" ? (
-                <Sun className="w-4 h-4 text-cat-yellow" />
-              ) : (
-                <Moon className="w-4 h-4 text-slate-700" />
-              )}
-            </button>
-          </div>
+          </button>
         </div>
       </header>
 
-      {/* Main Trace Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-3 sm:py-4 flex flex-col gap-3 min-h-0">
+      {/* Main Trace Workspace (Full Width, sejajar dengan Dashboard Utama) */}
+      <main className="flex-1 w-full p-2 sm:p-4 flex flex-col gap-2 sm:gap-3.5 min-h-0">
         {/* Toolbar Kontrol */}
         <section className="glass-card p-3 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -490,7 +530,7 @@ export default function CanRawLogsPage() {
 
           <div className="flex items-center gap-2">
             <span
-              className="text-xs font-mono"
+              className="text-xs font-medium tabular-nums"
               style={{ color: "var(--text-muted)" }}
             >
               {filteredRows.length} / {rows.length} frame
@@ -522,13 +562,14 @@ export default function CanRawLogsPage() {
           </div>
         </section>
 
-        {/* Panel Trace Cangaroo / SavvyCAN */}
+        {/* Panel Trace Cangaroo / SavvyCAN (Font utama aplikasi + tabular-nums) */}
         <section className="glass-card flex-1 flex flex-col overflow-hidden border border-[var(--glass-border)] min-h-[420px] h-[calc(100vh-195px)]">
-          {/* Header Kolom Sticky */}
           <div className="overflow-x-auto flex-1 flex flex-col min-h-0">
-            <div className="min-w-[760px] flex-1 flex flex-col min-h-0">
-              <div className="grid grid-cols-[58px_108px_58px_52px_104px_42px_210px_1fr] gap-2 px-3 py-2 text-[11px] font-mono font-bold uppercase tracking-wider border-b border-[var(--glass-border)] bg-slate-900/5 dark:bg-slate-950/60 shrink-0"
-                   style={{ color: "var(--text-muted)" }}>
+            <div className="min-w-[780px] flex-1 flex flex-col min-h-0">
+              <div
+                className="grid grid-cols-[64px_118px_64px_56px_114px_46px_230px_1fr] gap-2 px-3 py-2.5 text-xs font-bold uppercase tracking-wider border-b border-[var(--glass-border)] bg-slate-900/5 dark:bg-slate-950/60 shrink-0"
+                style={{ color: "var(--text-muted)" }}
+              >
                 <span>#</span>
                 <span>Time</span>
                 <span>Proto</span>
@@ -539,12 +580,10 @@ export default function CanRawLogsPage() {
                 <span>Param (PGN/PID)</span>
               </div>
 
-              {/* Scrollable Flowing Rows */}
               <div
                 ref={scrollRef}
                 onScroll={handleTraceScroll}
-                className="flex-1 overflow-y-auto font-mono text-xs divide-y divide-slate-200/40 dark:divide-slate-800/60"
-                style={{ fontVariantNumeric: "tabular-nums" }}
+                className="flex-1 overflow-y-auto text-xs sm:text-sm tabular-nums divide-y divide-slate-200/40 dark:divide-slate-800/60"
               >
                 {filteredRows.length === 0 ? (
                   <div className="h-full min-h-[300px] flex flex-col items-center justify-center gap-2 p-6 text-center">
@@ -553,26 +592,29 @@ export default function CanRawLogsPage() {
                       style={{ color: "var(--text-muted)" }}
                     />
                     <p
-                      className="text-sm font-sans font-semibold"
+                      className="text-sm font-semibold"
                       style={{ color: "var(--text-primary)" }}
                     >
-                      {mqttConnected
-                        ? "Menunggu frame CAN dari Node 3..."
-                        : "Menghubungkan ke broker MQTT..."}
+                      {hasLiveData
+                        ? "Data masuk, tidak ada frame yang cocok dengan filter."
+                        : "Belum ada data CAN masuk dari Node 3"}
                     </p>
                     <p
-                      className="text-xs font-sans max-w-md"
+                      className="text-xs max-w-md"
                       style={{ color: "var(--text-muted)" }}
                     >
-                      Batch 6 frame mentah CAN akan mengalir otomatis setiap 2 detik pada topik{" "}
-                      <code className="font-mono">cat950l/canraw</code>.
+                      Batch 6 frame mentah CAN akan mengalir otomatis ke bawah setiap 2 detik pada topik{" "}
+                      <span className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                        {topicCanRaw}
+                      </span>
+                      .
                     </p>
                   </div>
                 ) : (
                   filteredRows.map((row) => (
                     <div
                       key={`${row.seq}-${row.ts}`}
-                      className="grid grid-cols-[58px_108px_58px_52px_104px_42px_210px_1fr] gap-2 px-3 py-1.5 items-center hover:bg-slate-500/[0.06] transition-colors"
+                      className="grid grid-cols-[64px_118px_64px_56px_114px_46px_230px_1fr] gap-2 px-3 py-1.5 items-center hover:bg-slate-500/[0.06] transition-colors"
                     >
                       <span style={{ color: "var(--text-muted)" }}>
                         {String(row.seq).padStart(4, "0")}
@@ -582,7 +624,7 @@ export default function CanRawLogsPage() {
                       </span>
                       <span>
                         <span
-                          className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
                             row.proto === "ISO"
                               ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
                               : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
@@ -592,7 +634,7 @@ export default function CanRawLogsPage() {
                         </span>
                       </span>
                       <span
-                        className="text-[11px]"
+                        className="text-xs"
                         style={{ color: "var(--text-muted)" }}
                       >
                         {row.frameType}
