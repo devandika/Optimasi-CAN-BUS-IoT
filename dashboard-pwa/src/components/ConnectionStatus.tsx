@@ -17,9 +17,9 @@ interface ConnectionStatusProps {
 function describeAge(sec: number | null) {
   if (sec === null) return "Belum ada data";
   if (sec <= 2) return "Data masuk";
-  if (sec < 60) return `Data terakhir ${sec} detik lalu`;
+  if (sec < 60) return `${sec} dtk lalu`;
   const m = Math.floor(sec / 60);
-  return `Data terakhir ${m} menit lalu`;
+  return `${m} mnt lalu`;
 }
 
 export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
@@ -98,7 +98,7 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
             }`}
           />
           <span
-            className="inline-block w-[118px] sm:w-[178px] truncate tabular-nums whitespace-nowrap"
+            className="inline-block w-[106px] truncate tabular-nums whitespace-nowrap"
             style={{ color: hasSubscribedData ? "var(--text-secondary)" : "var(--text-muted)" }}
           >
             {describeAge(secondsSinceData)}
@@ -107,13 +107,11 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
 
         <span className="h-3.5 sm:h-4 w-px hidden md:inline-block shrink-0" style={{ backgroundColor: "var(--glass-border-strong)" }} />
         <span
-          className="hidden md:inline-flex items-center justify-between gap-1.5 w-[148px] font-medium tabular-nums text-xs whitespace-nowrap shrink-0"
+          className="hidden md:inline-flex items-center gap-1 w-[114px] font-medium tabular-nums text-xs whitespace-nowrap shrink-0"
           style={{ color: "var(--text-secondary)" }}
         >
-          <span className="inline-flex items-center gap-1.5">
-            <Activity className="w-3.5 h-3.5 text-cat-yellow shrink-0" />
-            <span>{packetCount.toLocaleString()} pkt</span>
-          </span>
+          <Activity className="w-3.5 h-3.5 text-cat-yellow shrink-0" />
+          <span>{packetCount.toLocaleString()} pkt</span>
           <span style={{ color: "var(--text-muted)" }}>
             ({packetRate.toFixed(1)}/s)
           </span>
