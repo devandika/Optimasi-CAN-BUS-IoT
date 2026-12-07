@@ -345,7 +345,7 @@ export default function UsersManagementPage() {
               Manajemen Pengguna
             </h1>
             <p className="text-[10px] sm:text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-              Kelola akun operator dan hak akses Caterpillar 950L
+              Kelola akun operator dan hak akses Wheel Loader 18 Ton
             </p>
           </div>
         </div>

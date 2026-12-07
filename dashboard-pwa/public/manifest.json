@@ -1,7 +1,7 @@
 {
-  "name": "CAT 950L IoT Telemetry Dashboard",
-  "short_name": "CAT 950L",
-  "description": "Industrial Real-time Telemetry Dashboard for Caterpillar 950L Wheel Loader (SAE J1939)",
+  "name": "Wheel Loader 18 Ton IoT Telemetry Dashboard",
+  "short_name": "WL-18T IoT",
+  "description": "Industrial Real-time Telemetry Dashboard for Wheel Loader 18 Ton (SAE J1939 & ISO 15765-4)",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#121212",

@@ -41,7 +41,7 @@ export const BootIntro: React.FC<BootIntroProps> = ({ onComplete }) => {
   /* ── Tahapan visual reveal ── */
   useEffect(() => {
     const timers = [
-      setTimeout(() => setPhase(1), 100),   // Logo CAT muncul
+      setTimeout(() => setPhase(1), 100),   // Logo CAN muncul
       setTimeout(() => setPhase(2), 500),   // Nama model + teks
       setTimeout(() => setPhase(3), 800),   // Progress bar
       setTimeout(() => setPhase(4), 1100),  // Sensor channels
@@ -122,7 +122,7 @@ export const BootIntro: React.FC<BootIntroProps> = ({ onComplete }) => {
             <div className="flex items-center gap-2.5">
               <span className="text-[28px] sm:text-[32px] font-extrabold tracking-tight text-white"
                 style={{ fontFamily: "var(--font-display)" }}>
-                950L
+                18 TON
               </span>
               <div className="w-[3px] h-5 rounded-full bg-[#FFCD00]" />
               <span className="text-[11px] font-semibold tracking-[0.18em] text-slate-400 uppercase"

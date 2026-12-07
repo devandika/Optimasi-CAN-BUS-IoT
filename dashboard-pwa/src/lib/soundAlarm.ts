@@ -1,4 +1,4 @@
-// Web Audio API Alarm for Caterpillar 950L Dashboard
+// Web Audio API Alarm for Wheel Loader 18 Ton Dashboard
 // Zero external audio assets, works purely via browser AudioContext oscillator
 
 class SoundAlarmManager {

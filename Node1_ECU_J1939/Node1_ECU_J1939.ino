@@ -1,6 +1,6 @@
 /**
  * ==============================================================================
- * PROJEK : Simulator Dual-Node SAE J1939 ECU Caterpillar 950L (IoT Enhanced)
+ * PROJEK : Simulator Dual-Node CAN-Bus ECU Wheel Loader 18 Ton (IoT Enhanced)
  * MODUL  : Node 1 - Electronic Control Unit (ECU) Simulator
  * STANDAR: SAE J1939 (29-bit Extended Identifier @ 500 kbps)
  * HARDWARE: ESP32 DevKit V1 + Transceiver CAN SN65HVD230 + 6x Potensiometer 10k
@@ -20,9 +20,9 @@ using namespace fs;
 // ------------------------------------------------------------------------------
 // KONFIGURASI SISTEM WIFI OTA (OVER-THE-AIR)
 // ------------------------------------------------------------------------------
-const char *wifi_ssid     = "CAT950L_HOTSPOT";     // Ganti dengan SSID Wi-Fi / Hotspot Anda
-const char *wifi_password = "caterpillar950l";     // Ganti dengan Password Wi-Fi Anda
-const char *ota_hostname  = "CAT950L-Node1-ECU";   // Hostname unik mDNS Node 1
+const char *wifi_ssid     = "WL18T_HOTSPOT";       // Ganti dengan SSID Wi-Fi / Hotspot Anda
+const char *wifi_password = "wheelloader18t";      // Ganti dengan Password Wi-Fi Anda
+const char *ota_hostname  = "WL18T-Node1-ECU";     // Hostname unik mDNS Node 1
 
 WebServer otaServer(80);
 bool otaInitialized = false;
@@ -353,7 +353,7 @@ void setupOTA() {
 
   otaServer.on("/", HTTP_GET, []() {
     otaServer.sendHeader("Connection", "close");
-    String html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>CAT 950L Node 1 OTA</title>"
+    String html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>WL 18 Ton Node 1 OTA</title>"
                   "<meta name='viewport' content='width=device-width, initial-scale=1'>"
                   "<style>"
                   "body{font-family:Segoe UI,Roboto,sans-serif;background:#121212;color:#eee;text-align:center;padding:20px;margin:0;}"
@@ -364,7 +364,7 @@ void setupOTA() {
                   "input[type=file]{margin:20px 0;width:100%;color:#ccc;font-size:13px;}"
                   "input[type=submit]{background:#FFCD00;color:#121212;border:none;padding:12px 24px;border-radius:6px;font-weight:bold;cursor:pointer;font-size:15px;width:100%;transition:0.2s;}"
                   "</style></head><body><div class='card'>"
-                  "<h2>CAT 950L FIRMWARE UPDATE</h2>"
+                  "<h2>WL 18 TON FIRMWARE UPDATE</h2>"
                   "<p><span class='badge'>Node 1: ECU Simulator</span></p>"
                   "<p>IP Address: " + WiFi.localIP().toString() + "</p>"
                   "<form method='POST' action='/update' enctype='multipart/form-data'>"
@@ -457,7 +457,7 @@ void setup() {
 
   initTWAI();
   lastRxFromNode2 = millis();
-  Serial.println("ECU Simulator CAT 950L Aktif.");
+  Serial.println("ECU Simulator Wheel Loader 18 Ton Aktif.");
 }
 
 // ------------------------------------------------------------------------------

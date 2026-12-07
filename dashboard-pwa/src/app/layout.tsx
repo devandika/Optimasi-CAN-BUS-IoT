@@ -3,14 +3,14 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/authContext";
 
 export const metadata: Metadata = {
-  title: "CAT 950L IoT Telemetry Dashboard",
+  title: "Wheel Loader 18 Ton IoT Telemetry Dashboard",
   description:
-    "Real-time Industrial IoT Dashboard for Caterpillar 950L Wheel Loader (SAE J1939 CAN-Bus to MQTT QoS 1)",
+    "Real-time Industrial IoT Dashboard for Wheel Loader 18 Ton (SAE J1939 & ISO 15765-4 CAN-Bus to MQTT QoS 1)",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "CAT 950L",
+    title: "WL-18T IoT",
   },
 };
 

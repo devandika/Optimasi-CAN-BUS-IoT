@@ -1,6 +1,6 @@
 /**
  * ==============================================================================
- * PROJEK : Simulator Dual-Node SAE J1939 ECU Caterpillar 950L (IoT Enhanced)
+ * PROJEK : Simulator Dual-Node CAN-Bus ECU Wheel Loader 18 Ton (IoT Enhanced)
  * MODUL  : Node 3 - IoT Gateway (SAE J1939 CAN Bus to MQTT QoS 1)
  * PROTOKOL: SAE J1939 (CAN 2.0B 29-bit Extended @ 500 kbps) + Wi-Fi STA +
  *           WiFiManager + MQTT.h (QoS 1) + EMQX Cloud
@@ -28,7 +28,7 @@ using namespace fs;
 // ------------------------------------------------------------------------------
 // KONFIGURASI SISTEM WIFI OTA (OVER-THE-AIR)
 // ------------------------------------------------------------------------------
-const char *ota_hostname = "CAT950L-Node3-Gateway"; // Hostname unik mDNS Node 3
+const char *ota_hostname = "WL18T-Node3-Gateway"; // Hostname unik mDNS Node 3
 
 WebServer otaServer(80);
 bool otaInitialized = false;
@@ -77,13 +77,13 @@ const char *mqtt_host = "broker.emqx.io"; // Atau host EMQX Cloud: "[EMQX_BROKER
 const int mqtt_port = 1883;               // Port TCP standar (atau 8883 untuk TLS)
 const char *mqtt_user = "emqx";           // Kredensial autentikasi EMQX
 const char *mqtt_pass = "public";         // Password EMQX
-char mqtt_client_id[40] = "ESP32_CAT950L_Gateway"; // Diisi unik berbasis MAC saat boot
+char mqtt_client_id[40] = "ESP32_WL18T_Gateway"; // Diisi unik berbasis MAC saat boot
 
 // TOPIK MQTT
-const char *TOPIC_TELEMETRY = "cat950l/telemetry";
-const char *TOPIC_ALERTS    = "cat950l/alerts";
-const char *TOPIC_STATUS    = "cat950l/status";
-const char *TOPIC_CANRAW    = "cat950l/canraw";
+const char *TOPIC_TELEMETRY = "wl18t/telemetry";
+const char *TOPIC_ALERTS    = "wl18t/alerts";
+const char *TOPIC_STATUS    = "wl18t/status";
+const char *TOPIC_CANRAW    = "wl18t/canraw";
 
 // ------------------------------------------------------------------------------
 // OBJEK JARINGAN & MQTT
@@ -400,7 +400,7 @@ void connectMQTT() {
 
   // Pasang Last Will and Testament (LWT) pada topik status (QoS 1, Retained true)
   mqttClient.setWill(TOPIC_STATUS,
-                     "{\"status\":\"offline\",\"device\":\"CAT950L-Gateway\"}",
+                     "{\"status\":\"offline\",\"device\":\"WL18T-Gateway\"}",
                      true, 1);
 
   updateGatewaySnapshot(false);
@@ -449,7 +449,7 @@ void connectMQTT() {
 
   // Publikasikan status ONLINE dengan QoS 1 & Retained true
   mqttClient.publish(TOPIC_STATUS,
-                     "{\"status\":\"online\",\"device\":\"CAT950L-Gateway\"}",
+                     "{\"status\":\"online\",\"device\":\"WL18T-Gateway\"}",
                      true, 1);
   updateGatewaySnapshot(true);
 }
@@ -516,7 +516,7 @@ void setupOTA() {
     const char *mqttStatus = snap.mqttConnected ? "ONLINE" : "OFFLINE";
 
     otaServer.sendHeader("Connection", "close");
-    String html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>CAT 950L Node 3 OTA</title>"
+    String html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>WL 18 Ton Node 3 OTA</title>"
                   "<meta name='viewport' content='width=device-width, initial-scale=1'>"
                   "<style>"
                   "body{font-family:Segoe UI,Roboto,sans-serif;background:#121212;color:#eee;text-align:center;padding:20px;margin:0;}"
@@ -534,7 +534,7 @@ void setupOTA() {
                   ".btn-primary{background:#FFCD00;color:#121212;}.btn-primary:hover{background:#e5b800;}"
                   ".btn-danger{background:#2b1919;color:#f87171;border:1px solid #7f1d1d;margin-top:12px;}.btn-danger:hover{background:#3d1f1f;}"
                   "</style></head><body><div class='card'>"
-                  "<h2>CAT 950L FIRMWARE UPDATE</h2>"
+                  "<h2>WL 18 TON FIRMWARE UPDATE</h2>"
                   "<p><span class='badge'>Node 3: IoT Gateway CAN-to-MQTT</span></p>"
                   "<p>IP: " + WiFi.localIP().toString() + " &middot; CAN 500 kbps</p>"
                   "<div class='grid'>"
@@ -689,7 +689,7 @@ void mqttNetworkTask(void *pvParameters) {
     Serial.println("  [WIFI] Wi-Fi lama tidak ditemukan / Sinyal tidak terjangkau.");
     Serial.println("  [WIFI] Hotspot Konfigurasi Sementara KINI AKTIF!");
     Serial.println("  -----------------------------------------------------");
-    Serial.println("  >> 1. Buka HP Anda, cari & hubungkan ke Wi-Fi : \"CAT950L-Gateway-AP\"");
+    Serial.println("  >> 1. Buka HP Anda, cari & hubungkan ke Wi-Fi : \"WL18T-Gateway-AP\"");
     Serial.println("  >> 2. Hotspot ini TERBUKA (Tanpa Password).");
     Serial.println("  >> 3. Buka browser dan akses alamat           : http://192.168.4.1");
     Serial.println("  >> 4. Klik 'Configure WiFi', pilih Wi-Fi Anda & masukkan Password.");
@@ -703,7 +703,7 @@ void mqttNetworkTask(void *pvParameters) {
 
   // 5. Jalankan AutoConnect tanpa password AP agar langsung bisa diklik di HP
   Serial.println("[WIFI] Memeriksa koneksi Wi-Fi tersimpan (timeout 8 detik)...");
-  if (!wm.autoConnect("CAT950L-Gateway-AP")) {
+  if (!wm.autoConnect("WL18T-Gateway-AP")) {
     Serial.println("[WIFI] Gagal terhubung ke Wi-Fi dan waktu portal habis (timeout). Me-restart ESP32...");
     ESP.restart();
   }
@@ -728,7 +728,7 @@ void mqttNetworkTask(void *pvParameters) {
 
   // Konfigurasi Klien MQTT.h dengan Client ID unik berbasis MAC & timeout 5 detik
   uint64_t chipMac = ESP.getEfuseMac();
-  snprintf(mqtt_client_id, sizeof(mqtt_client_id), "ESP32_CAT950L_%06lX",
+  snprintf(mqtt_client_id, sizeof(mqtt_client_id), "ESP32_WL18T_%06lX",
            (unsigned long)((chipMac >> 24) & 0xFFFFFFUL));
   netClient.setTimeout(5);
   mqttClient.begin(mqtt_host, mqtt_port, netClient);
@@ -838,7 +838,7 @@ void canIngestionTask(void *pvParameters) {
   unsigned long lastForwardTime = 0;
   unsigned long lastCanRawPublish = 0;
 
-  // Snapshot frame CAN mentah 6 parameter untuk topik cat950l/canraw
+  // Snapshot frame CAN mentah 6 parameter untuk topik wl18t/canraw
   uint32_t rawCanId[6] = {0};
   uint8_t  rawCanDlc[6] = {0};
   uint8_t  rawCanData[6][8] = {{0}};
@@ -1411,7 +1411,7 @@ void oledDisplayTask(void *pvParameters) {
       oled.drawFastHLine(0, 15, OLED_WIDTH, SSD1306_WHITE);
 
       oled.setCursor(0, 20);
-      oled.print("AP:CAT950L-Gateway-AP");
+      oled.print("AP:WL18T-Gateway-AP");
       oled.setCursor(0, 32);
       oled.print("PASS: (OPEN / NONE)");
       oled.setCursor(0, 44);
@@ -1590,7 +1590,7 @@ void setup() {
   delay(200);
   Serial.println("\n=======================================================");
   Serial.println("  ESP32 NODE 3: IOT GATEWAY TO EMQX CLOUD (CAN BUS)");
-  Serial.println("  CATERPILLAR 950L SAE J1939 TELEMETRY ECOSYSTEM");
+  Serial.println("  WHEEL LOADER 18 TON CAN-BUS TELEMETRY ECOSYSTEM");
   Serial.println("  HARDWARE: SN65HVD230 CAN BUS TRANSCEIVER (CAN_H & CAN_L)");
   Serial.println("=======================================================");
 

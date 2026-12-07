@@ -85,11 +85,11 @@ const DEFAULT_BROKER: ActiveBrokerConfig = {
     process.env.NEXT_PUBLIC_EMQX_PASS ||
     "",
   topicTelemetry:
-    process.env.NEXT_PUBLIC_MQTT_TOPIC_TELEMETRY || "cat950l/telemetry",
+    process.env.NEXT_PUBLIC_MQTT_TOPIC_TELEMETRY || "wl18t/telemetry",
   topicAlerts:
-    process.env.NEXT_PUBLIC_MQTT_TOPIC_ALERTS || "cat950l/alerts",
+    process.env.NEXT_PUBLIC_MQTT_TOPIC_ALERTS || "wl18t/alerts",
   topicStatus:
-    process.env.NEXT_PUBLIC_MQTT_TOPIC_STATUS || "cat950l/status",
+    process.env.NEXT_PUBLIC_MQTT_TOPIC_STATUS || "wl18t/status",
 };
 
 function getStateLabel(st: number): string {
@@ -330,15 +330,21 @@ export default function DashboardPage() {
               typeof parsed.username === "string" ? parsed.username : "",
             password: savedPass,
             topicTelemetry:
-              typeof parsed.topicTelemetry === "string" && parsed.topicTelemetry.trim()
+              typeof parsed.topicTelemetry === "string" &&
+              parsed.topicTelemetry.trim() &&
+              !parsed.topicTelemetry.trim().startsWith("cat950l/")
                 ? parsed.topicTelemetry.trim()
                 : DEFAULT_BROKER.topicTelemetry,
             topicAlerts:
-              typeof parsed.topicAlerts === "string" && parsed.topicAlerts.trim()
+              typeof parsed.topicAlerts === "string" &&
+              parsed.topicAlerts.trim() &&
+              !parsed.topicAlerts.trim().startsWith("cat950l/")
                 ? parsed.topicAlerts.trim()
                 : DEFAULT_BROKER.topicAlerts,
             topicStatus:
-              typeof parsed.topicStatus === "string" && parsed.topicStatus.trim()
+              typeof parsed.topicStatus === "string" &&
+              parsed.topicStatus.trim() &&
+              !parsed.topicStatus.trim().startsWith("cat950l/")
                 ? parsed.topicStatus.trim()
                 : DEFAULT_BROKER.topicStatus,
           };
@@ -491,7 +497,7 @@ export default function DashboardPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `cat950l-telemetry-${formatFileTimestamp(Date.now())}.csv`;
+    link.download = `wl18t-telemetry-${formatFileTimestamp(Date.now())}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -502,8 +508,8 @@ export default function DashboardPage() {
   const handleExportJson = () => {
     const samples = recordedLog.length > 0 ? recordedLog : [telemetry];
     const exportPayload = {
-      equipment: "Caterpillar 950L Wheel Loader",
-      protocol: "SAE J1939 (CAN 2.0B 29-bit @ 250 kbps)",
+      equipment: "Wheel Loader 18 Ton",
+      protocol: "Dual-Protocol SAE J1939 (29-bit) & ISO 15765-4 OBD-II (11-bit) @ 500 kbps",
       broker: `${activeBroker.host}:${activeBroker.port}`,
       exportedAt: new Date().toISOString(),
       totalSamples: samples.length,
@@ -527,7 +533,7 @@ export default function DashboardPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `cat950l-telemetry-${formatFileTimestamp(Date.now())}.json`;
+    link.download = `wl18t-telemetry-${formatFileTimestamp(Date.now())}.json`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -579,9 +585,9 @@ export default function DashboardPage() {
 
       mqttClientRef.current = client;
 
-      const topicTele = (activeBroker.topicTelemetry || "cat950l/telemetry").trim();
-      const topicAlerts = (activeBroker.topicAlerts || "cat950l/alerts").trim();
-      const topicStatus = (activeBroker.topicStatus || "cat950l/status").trim();
+      const topicTele = (activeBroker.topicTelemetry || "wl18t/telemetry").trim();
+      const topicAlerts = (activeBroker.topicAlerts || "wl18t/alerts").trim();
+      const topicStatus = (activeBroker.topicStatus || "wl18t/status").trim();
 
       client.on("connect", () => {
         setMqttConnected(true);
@@ -685,7 +691,7 @@ export default function DashboardPage() {
 
           <div>
             <h1 className="text-sm sm:text-lg lg:text-xl landscape:text-sm font-bold leading-tight" style={{ color: "var(--text-primary)" }}>
-              Wheel Loader Caterpillar 950L
+              Wheel Loader 18 Ton
             </h1>
             <p className="text-[10px] sm:text-xs hidden sm:block landscape:hidden lg:block" style={{ color: "var(--text-muted)" }}>
               SAE J1939 CAN-Bus Real-Time Telemetry
@@ -1133,12 +1139,12 @@ export default function DashboardPage() {
                   type="text"
                   value={draftTopicTelemetry}
                   onChange={(e) => setDraftTopicTelemetry(e.target.value)}
-                  placeholder="cat950l/telemetry"
+                  placeholder="wl18t/telemetry"
                   className="w-full glass-input px-3.5 py-2.5 text-sm font-medium"
                   required
                 />
                 <p className="text-[11px] mt-1" style={{ color: "var(--text-muted)" }}>
-                  Default sistem: <code className="text-cat-yellow font-mono font-semibold">cat950l/telemetry</code> (RPM, Suhu, Beban, MAP, Speed, Voltase)
+                  Default sistem: <code className="text-cat-yellow font-mono font-semibold">wl18t/telemetry</code> (RPM, Suhu, Beban, MAP, Speed, Voltase)
                 </p>
               </div>
 
@@ -1156,11 +1162,11 @@ export default function DashboardPage() {
                     type="text"
                     value={draftTopicAlerts}
                     onChange={(e) => setDraftTopicAlerts(e.target.value)}
-                    placeholder="cat950l/alerts"
+                    placeholder="wl18t/alerts"
                     className="w-full glass-input px-3 py-2 text-xs font-medium"
                   />
                   <p className="text-[10px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                    Default: <code className="font-mono text-cat-yellow">cat950l/alerts</code>
+                    Default: <code className="font-mono text-cat-yellow">wl18t/alerts</code>
                   </p>
                 </div>
 
@@ -1177,11 +1183,11 @@ export default function DashboardPage() {
                     type="text"
                     value={draftTopicStatus}
                     onChange={(e) => setDraftTopicStatus(e.target.value)}
-                    placeholder="cat950l/status"
+                    placeholder="wl18t/status"
                     className="w-full glass-input px-3 py-2 text-xs font-medium"
                   />
                   <p className="text-[10px] mt-0.5" style={{ color: "var(--text-muted)" }}>
-                    Default: <code className="font-mono text-cat-yellow">cat950l/status</code>
+                    Default: <code className="font-mono text-cat-yellow">wl18t/status</code>
                   </p>
                 </div>
               </div>

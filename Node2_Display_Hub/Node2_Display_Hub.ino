@@ -1,6 +1,6 @@
 /**
  * ==============================================================================
- * PROJEK : Simulator Dual-Node CAN-Bus ECU Caterpillar 950L (IoT Enhanced)
+ * PROJEK : Simulator Dual-Node CAN-Bus ECU Wheel Loader 18 Ton (IoT Enhanced)
  * MODUL  : Node 2 - Display Hub, Multi-Page Digital Cluster & UART Forwarder
  * STANDAR: Heavy-Duty SAE J1939 Protocol (250/500 kbps, 29-Bit Extended ID)
  * HARDWARE: ESP32 DevKit V1 (30-Pin) + Transceiver SN65HVD230 + TFT 3.5" ILI9488 + Buzzer + IO Modul 3 Button
@@ -40,9 +40,9 @@
 // ------------------------------------------------------------------------------
 // KONFIGURASI WIFI OTA (OVER-THE-AIR)
 // ------------------------------------------------------------------------------
-const char *wifi_ssid = "CAT950L_HOTSPOT";
-const char *wifi_password = "caterpillar950l";
-const char *ota_hostname = "CAT950L-Node2-Display";
+const char *wifi_ssid = "WL18T_HOTSPOT";
+const char *wifi_password = "wheelloader18t";
+const char *ota_hostname = "WL18T-Node2-Display";
 
 WebServer otaServer(80);
 bool otaInitialized = false;
@@ -565,7 +565,7 @@ void drawHeader() {
 
   // Judul
   tft.setTextColor(TFT_WHITE, tft.color565(18, 24, 38));
-  tft.drawString("CAT 950L MONITOR", 86, 7);
+  tft.drawString("WL 18 TON MONITOR", 86, 7);
 
   // Label Header Virtual LEDs
   tft.setTextSize(1);
@@ -849,7 +849,7 @@ void drawPage3_Static() {
   tft.setTextColor(TFT_WHITE, tft.color565(20, 26, 40));
   tft.drawString("broker.emqx.io", 312, 66);
   tft.drawString("1883 (TCP / QoS 1)", 312, 86);
-  tft.drawString("cat950l/telemetry", 312, 106);
+  tft.drawString("wl18t/telemetry", 312, 106);
 
   // Panel 3: STATISTIK TELEMETRI & KONTRAK DATA
   tft.fillRect(10, 160, 460, 125, tft.color565(20, 26, 40));
@@ -1012,7 +1012,7 @@ void drawPage4_Static() {
   tft.fillRect(0, 31, 480, 20, titleBg);
   tft.setTextSize(1);
   tft.setTextColor(tft.color565(255, 205, 0), titleBg);
-  tft.drawString("TABEL BATAS KERJA PARAMETER OPERASIONAL (CAT 950L)", 90, 37);
+  tft.drawString("TABEL BATAS KERJA PARAMETER (WHEEL LOADER 18 TON)", 93, 37);
 
   // Header kolom tabel (Y: 51..71)
   for (int c = 0; c < 5; c++) {
@@ -1515,8 +1515,8 @@ void drawPageCover_Static() {
   tft.setSwapBytes(true);
   tft.pushImage(12, 14, IMG_TPPAB_LOGO_W, IMG_TPPAB_LOGO_H, img_tppab_logo);
   tft.pushImage(410, 10, IMG_SOLIDARITY_M_W, IMG_SOLIDARITY_M_H, img_solidarity_m);
-  tft.pushImage(75, 88, IMG_CAT950L_LOADER_W, IMG_CAT950L_LOADER_H, img_cat950l_loader);
-  tft.pushImage(108, 98, IMG_CAT_LOGO_W, IMG_CAT_LOGO_H, img_cat_logo);
+  tft.pushImage(75, 88, IMG_WHEEL_LOADER_W, IMG_WHEEL_LOADER_H, img_wheel_loader);
+  tft.pushImage(108, 98, IMG_CAN_LOGO_W, IMG_CAN_LOGO_H, img_can_logo);
   tft.setSwapBytes(false);
 
   // Judul utama warna biru di tengah atas
@@ -1525,12 +1525,6 @@ void drawPageCover_Static() {
   tft.setTextSize(1);
   tft.setTextColor(tft.color565(11, 78, 162), TFT_WHITE);
   tft.drawString("TPPAB SV UGM", 256, 42);
-
-  // Teks 950L tepat di bawah logo CAT
-  tft.setFreeFont(&FreeSansBold9pt7b);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(TFT_BLACK, TFT_WHITE);
-  tft.drawString("950L", 132, 138);
 
   // Navigasi sudut bawah kiri & kanan (font hitam pada latar putih)
   tft.setFreeFont(&FreeSans9pt7b);
@@ -1627,7 +1621,7 @@ void switchPage(uint8_t newPage) {
 }
 
 // ------------------------------------------------------------------------------
-// ANIMASI INTRO CAT 950L (SMOOTH ARC SPINNER)
+// ANIMASI INTRO WHEEL LOADER 18 TON (SMOOTH ARC SPINNER)
 // ------------------------------------------------------------------------------
 void introArc(int cx, int cy, int r, int ir, int a0, int span, uint16_t fg) {
   if (span <= 0) return;
@@ -1678,11 +1672,11 @@ void showLoadingIntroScreen() {
     float v = easeOutCubic((float)i / FADE_FRAMES);
 
     uint16_t badgeCol = tft.color565((uint8_t)(255 * v), (uint8_t)(205 * v), 0);
-    tft.fillRoundRect(202, 28, 76, 18, 4, badgeCol);
+    tft.fillRoundRect(172, 28, 136, 18, 4, badgeCol);
     tft.setTextSize(1);
     tft.setTextPadding(0);
     tft.setTextColor(TFT_BLACK, badgeCol);
-    tft.drawString("CAT 950L", 240, 37);
+    tft.drawString("WHEEL LOADER 18 TON", 240, 37);
 
     uint8_t g = (uint8_t)(255 * v);
     tft.setTextSize(3);

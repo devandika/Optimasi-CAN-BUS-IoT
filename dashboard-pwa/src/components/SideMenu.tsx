@@ -112,7 +112,7 @@ export function SideMenu({
                 className="font-display text-sm sm:text-base font-bold leading-tight"
                 style={{ color: "var(--text-primary)" }}
               >
-                Caterpillar 950L
+                Wheel Loader 18 Ton
               </h2>
               <p
                 className="text-[10px] sm:text-xs font-medium"
@@ -250,7 +250,7 @@ export function SideMenu({
             style={{ color: "var(--text-muted)" }}
           >
             <Radio className="w-3 h-3 text-emerald-500 animate-pulse" />
-            <span>CAT 950L IoT Telemetry v1.0</span>
+            <span>Wheel Loader 18 Ton IoT v1.0</span>
           </div>
         </div>
       </aside>

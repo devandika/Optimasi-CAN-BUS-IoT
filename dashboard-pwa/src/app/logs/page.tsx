@@ -72,9 +72,9 @@ const DEFAULT_BROKER: BrokerConfig = {
     process.env.NEXT_PUBLIC_EMQX_PASS ||
     "",
   topicTelemetry:
-    process.env.NEXT_PUBLIC_MQTT_TOPIC_TELEMETRY || "cat950l/telemetry",
+    process.env.NEXT_PUBLIC_MQTT_TOPIC_TELEMETRY || "wl18t/telemetry",
   topicStatus:
-    process.env.NEXT_PUBLIC_MQTT_TOPIC_STATUS || "cat950l/status",
+    process.env.NEXT_PUBLIC_MQTT_TOPIC_STATUS || "wl18t/status",
 };
 
 const MAX_BUFFER_ROWS = 600;
@@ -166,8 +166,14 @@ export default function CanRawLogsPage() {
           port: Number(parsed.port) || DEFAULT_BROKER.port,
           username: parsed.username ?? DEFAULT_BROKER.username,
           password: savedPass || DEFAULT_BROKER.password,
-          topicTelemetry: parsed.topicTelemetry || DEFAULT_BROKER.topicTelemetry,
-          topicStatus: parsed.topicStatus || DEFAULT_BROKER.topicStatus,
+          topicTelemetry:
+            parsed.topicTelemetry && !parsed.topicTelemetry.trim().startsWith("cat950l/")
+              ? parsed.topicTelemetry
+              : DEFAULT_BROKER.topicTelemetry,
+          topicStatus:
+            parsed.topicStatus && !parsed.topicStatus.trim().startsWith("cat950l/")
+              ? parsed.topicStatus
+              : DEFAULT_BROKER.topicStatus,
         });
       }
 
@@ -199,17 +205,17 @@ export default function CanRawLogsPage() {
   }, []);
 
   const topicCanRaw = useMemo(() => {
-    const topicBase = (broker.topicTelemetry || "cat950l/telemetry").trim();
+    const topicBase = (broker.topicTelemetry || "wl18t/telemetry").trim();
     return topicBase.endsWith("/telemetry")
       ? topicBase.replace(/\/telemetry$/, "/canraw")
-      : "cat950l/canraw";
+      : "wl18t/canraw";
   }, [broker.topicTelemetry]);
 
-  // Subscribe ke topik cat950l/canraw & cat950l/status
+  // Subscribe ke topik wl18t/canraw & wl18t/status
   useEffect(() => {
     if (!user) return;
 
-    const topicStatus = (broker.topicStatus || "cat950l/status").trim();
+    const topicStatus = (broker.topicStatus || "wl18t/status").trim();
 
     let client: MqttClient | null = null;
     try {
