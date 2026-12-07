@@ -32,8 +32,8 @@ export default function RootLayout({
   return (
     <html lang="id" data-theme="light" suppressHydrationWarning>
       <head>
-        <link rel="icon" href="/cat-icon.svg" type="image/svg+xml" />
-        <link rel="apple-touch-icon" href="/cat-icon.svg" />
+        <link rel="icon" href="/can-icon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="/can-icon.svg" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
           rel="preconnect"

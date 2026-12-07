@@ -86,17 +86,17 @@ export default function LoginPage() {
         }}
       />
 
-      {/* ─── Logo CAT di atas kotak (No Background) ─── */}
+      {/* ─── Logo CAN di atas kotak (No Background) ─── */}
       <div className="mb-4 sm:mb-5 z-10 flex items-center justify-center">
         <img
-          src="/cat-logo.png"
-          alt="Caterpillar CAT Logo"
-          className="h-10 sm:h-12 w-auto object-contain dark:hidden drop-shadow-sm transition-transform hover:scale-105"
+          src="/can-logo.png"
+          alt="CAN Logo"
+          className="h-11 sm:h-14 w-auto object-contain dark:hidden drop-shadow-sm transition-transform hover:scale-105"
         />
         <img
-          src="/cat-logo-dark.png"
-          alt="Caterpillar CAT Logo"
-          className="h-10 sm:h-12 w-auto object-contain hidden dark:block drop-shadow-sm transition-transform hover:scale-105"
+          src="/can-logo-dark.png"
+          alt="CAN Logo"
+          className="h-11 sm:h-14 w-auto object-contain hidden dark:block drop-shadow-sm transition-transform hover:scale-105"
         />
       </div>
 

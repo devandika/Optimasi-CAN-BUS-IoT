@@ -92,9 +92,8 @@ export const BootIntro: React.FC<BootIntroProps> = ({ onComplete }) => {
   return (
     <div
       aria-hidden
-      className={`fixed inset-0 z-50 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        exiting ? "opacity-0 scale-[1.02]" : "opacity-100 scale-100"
-      }`}
+      className={`fixed inset-0 z-50 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${exiting ? "opacity-0 scale-[1.02]" : "opacity-100 scale-100"
+        }`}
       style={{ backgroundColor: "#0B101B" }}
     >
       {/* Ambient glow — persis seperti body di globals.css dark mode */}
@@ -111,42 +110,23 @@ export const BootIntro: React.FC<BootIntroProps> = ({ onComplete }) => {
 
       <div className="relative z-10 flex flex-col items-center w-full max-w-md px-6 select-none landscape:scale-[0.78] landscape:sm:scale-100 landscape:origin-center">
 
-        {/* ─── 1. LOGO CAT ─── */}
+        {/* ─── 1. LOGO CAN ─── */}
         <div className={`transition-all duration-700 ease-out ${show(1)} mb-6 landscape:mb-2 sm:mb-8`}>
           <div className="flex flex-col items-center">
-            {/* Segitiga CAT Yellow khas Caterpillar */}
-            <svg
-              viewBox="0 0 120 50"
-              className="w-28 sm:w-32 mb-2"
-              fill="none"
-            >
-              <polygon
-                points="38,46 82,46 60,14"
-                fill="#FFCD00"
-                opacity="0.9"
-              />
-              <text
-                x="60"
-                y="42"
-                textAnchor="middle"
-                fill="white"
-                fontFamily="'Outfit', system-ui, sans-serif"
-                fontWeight="800"
-                fontSize="32"
-                letterSpacing="3"
-              >
-                CAT
-              </text>
-            </svg>
+            <img
+              src="/can-logo-dark.png"
+              alt="CAN Logo"
+              className="h-14 sm:h-16 w-auto object-contain mb-3 drop-shadow-[0_0_12px_rgba(255,205,0,0.2)]"
+            />
 
             <div className="flex items-center gap-2.5">
               <span className="text-[28px] sm:text-[32px] font-extrabold tracking-tight text-white"
-                    style={{ fontFamily: "var(--font-display)" }}>
+                style={{ fontFamily: "var(--font-display)" }}>
                 950L
               </span>
               <div className="w-[3px] h-5 rounded-full bg-[#FFCD00]" />
               <span className="text-[11px] font-semibold tracking-[0.18em] text-slate-400 uppercase"
-                    style={{ fontFamily: "var(--font-sans)" }}>
+                style={{ fontFamily: "var(--font-sans)" }}>
                 Wheel Loader
               </span>
             </div>
@@ -233,7 +213,7 @@ export const BootIntro: React.FC<BootIntroProps> = ({ onComplete }) => {
           </div>
 
           <p className="text-center text-[11px] font-medium tracking-wide mt-2.5"
-             style={{ color: "#64748B", fontFamily: "var(--font-sans)" }}>
+            style={{ color: "#64748B", fontFamily: "var(--font-sans)" }}>
             CAN Bus Telemetry · SAE J1939 · MQTT Gateway
           </p>
         </div>

@@ -323,17 +323,17 @@ export default function UsersManagementPage() {
             <ChevronRight className="w-5 h-5 text-cat-yellow" />
           </button>
 
-          {/* Logo CAT */}
+          {/* Logo CAN */}
           <div className="flex items-center justify-center shrink-0">
             <img
-              src="/cat-logo.png"
-              alt="CAT Logo"
-              className="h-6 sm:h-7 w-auto object-contain dark:hidden"
+              src="/can-logo.png"
+              alt="CAN Logo"
+              className="h-7 sm:h-8 w-auto object-contain dark:hidden"
             />
             <img
-              src="/cat-logo-dark.png"
-              alt="CAT Logo"
-              className="h-6 sm:h-7 w-auto object-contain hidden dark:block"
+              src="/can-logo-dark.png"
+              alt="CAN Logo"
+              className="h-7 sm:h-8 w-auto object-contain hidden dark:block"
             />
           </div>
 

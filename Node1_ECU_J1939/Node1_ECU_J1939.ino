@@ -78,6 +78,23 @@ unsigned long lastFanUpdate = 0;
 
 #define SOURCE_ADDR_ENGINE 0x00 // Source Address (SA) standar Engine #1 SAE J1939
 
+// ------------------------------------------------------------------------------
+// DEFINISI PROTOKOL ISO 15765-4 (OBD-II CAN 11-BIT STANDARD ID, MODE 0x01)
+// ------------------------------------------------------------------------------
+constexpr uint32_t ISO_OBD_REQ_FUNC_ID = 0x7DF; // Functional broadcast request
+constexpr uint32_t ISO_OBD_REQ_ECU_ID  = 0x7E0; // Physical Engine ECU #1 request
+constexpr uint32_t ISO_OBD_RESP_ECU_ID = 0x7E8; // Physical Engine ECU #1 response
+
+constexpr uint8_t ISO_SVC_CURRENT_DATA = 0x01;
+constexpr uint8_t ISO_SVC_CURRENT_RESP = 0x41;
+
+constexpr uint8_t ISO_PID_RPM   = 0x0C; // Engine RPM: ((A*256)+B)/4
+constexpr uint8_t ISO_PID_LOAD  = 0x04; // Calculated Engine Load: A*100/255
+constexpr uint8_t ISO_PID_TEMP  = 0x05; // Engine Coolant Temp: A - 40
+constexpr uint8_t ISO_PID_MAP   = 0x0B; // Intake Manifold Pressure: A kPa
+constexpr uint8_t ISO_PID_SPEED = 0x0D; // Vehicle Speed: A km/h
+constexpr uint8_t ISO_PID_VOLT  = 0x42; // Control Module Voltage: ((A*256)+B)/1000 V
+
 // Waktu terakhir menerima request J1939 dari Node 2 (untuk Watchdog Auto-Reset)
 unsigned long lastRxFromNode2 = 0;
 unsigned long lastWatchdogCheck = 0;
@@ -257,6 +274,67 @@ void transmitJ1939PGN(uint32_t requestedPgn) {
 }
 
 // ------------------------------------------------------------------------------
+// FUNGSI TRANSMISI FRAME ISO 15765-4 / OBD-II (11-BIT STANDARD ID: 0x7E8)
+// ------------------------------------------------------------------------------
+void transmitIsoObdPid(uint8_t pid) {
+  twai_message_t msg = {};
+  msg.extd = 0;
+  msg.rtr = 0;
+  msg.data_length_code = 8;
+  msg.identifier = ISO_OBD_RESP_ECU_ID;
+  memset(msg.data, 0x55, 8);
+  msg.data[1] = ISO_SVC_CURRENT_RESP;
+  msg.data[2] = pid;
+
+  switch (pid) {
+    case ISO_PID_RPM: {
+      uint16_t rpm = (uint16_t)map(readFilteredADC(PIN_RPM, 0), 0, 4095, 0, 3000);
+      uint16_t raw = rpm * 4;
+      msg.data[0] = 0x04;
+      msg.data[3] = (uint8_t)((raw >> 8) & 0xFF);
+      msg.data[4] = (uint8_t)(raw & 0xFF);
+      break;
+    }
+    case ISO_PID_LOAD: {
+      uint16_t load = (uint16_t)map(readFilteredADC(PIN_LOAD, 1), 0, 4095, 0, 100);
+      msg.data[0] = 0x03;
+      msg.data[3] = (uint8_t)((load * 255U + 50U) / 100U);
+      break;
+    }
+    case ISO_PID_TEMP: {
+      uint8_t temp = (uint8_t)map(readFilteredADC(PIN_ENG_TMP, 2), 0, 4095, 0, 120);
+      msg.data[0] = 0x03;
+      msg.data[3] = (uint8_t)(temp + 40U);
+      break;
+    }
+    case ISO_PID_MAP: {
+      uint8_t kpa = (uint8_t)map(readFilteredADC(PIN_MAP, 3), 0, 4095, 0, 255);
+      msg.data[0] = 0x03;
+      msg.data[3] = kpa;
+      break;
+    }
+    case ISO_PID_SPEED: {
+      uint8_t spd = (uint8_t)map(readFilteredADC(PIN_SPEED, 4), 0, 4095, 0, 60);
+      msg.data[0] = 0x03;
+      msg.data[3] = spd;
+      break;
+    }
+    case ISO_PID_VOLT: {
+      uint16_t mv = (uint16_t)map(readFilteredADC(PIN_VOLT, 5), 0, 4095, 0, 35000);
+      msg.data[0] = 0x04;
+      msg.data[3] = (uint8_t)((mv >> 8) & 0xFF);
+      msg.data[4] = (uint8_t)(mv & 0xFF);
+      break;
+    }
+    default:
+      return;
+  }
+
+  twai_clear_transmit_queue();
+  twai_transmit(&msg, pdMS_TO_TICKS(10));
+}
+
+// ------------------------------------------------------------------------------
 // INISIALISASI SISTEM WIFI OTA (ARDUINOTA & WEB OTA)
 // ------------------------------------------------------------------------------
 void setupOTA() {
@@ -403,6 +481,12 @@ void loop() {
                           ((uint32_t)rx_msg.data[1] << 8) |
                           ((uint32_t)rx_msg.data[2] << 16);
         transmitJ1939PGN(reqPgn);
+      }
+    } else if (!rx_msg.extd && rx_msg.data_length_code >= 3 &&
+               (rx_msg.identifier == ISO_OBD_REQ_FUNC_ID ||
+                rx_msg.identifier == ISO_OBD_REQ_ECU_ID)) {
+      if (rx_msg.data[1] == ISO_SVC_CURRENT_DATA) {
+        transmitIsoObdPid(rx_msg.data[2]);
       }
     }
   }

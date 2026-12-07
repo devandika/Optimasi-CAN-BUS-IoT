@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   LayoutDashboard,
+  Terminal,
   Users,
   KeyRound,
   LogOut,
@@ -17,7 +18,7 @@ interface SideMenuProps {
   isOpen: boolean;
   onClose: () => void;
   user: AuthUser | null;
-  activePath?: "/" | "/users";
+  activePath?: "/" | "/logs" | "/users";
   theme?: string;
   onToggleTheme?: () => void;
   onOpenBrokerSettings?: () => void;
@@ -96,14 +97,14 @@ export function SideMenu({
           <div className="flex items-center gap-2.5">
             <div className="flex items-center justify-center shrink-0">
               <img
-                src="/cat-logo.png"
-                alt="CAT Logo"
-                className="h-6 w-auto object-contain dark:hidden"
+                src="/can-logo.png"
+                alt="CAN Logo"
+                className="h-7 w-auto object-contain dark:hidden"
               />
               <img
-                src="/cat-logo-dark.png"
-                alt="CAT Logo"
-                className="h-6 w-auto object-contain hidden dark:block"
+                src="/can-logo-dark.png"
+                alt="CAN Logo"
+                className="h-7 w-auto object-contain hidden dark:block"
               />
             </div>
             <div>
@@ -177,6 +178,22 @@ export function SideMenu({
           >
             <LayoutDashboard className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" />
             <span>Dashboard Telemetri</span>
+          </Link>
+
+          <Link
+            href="/logs"
+            onClick={onClose}
+            className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all ${
+              activePath === "/logs"
+                ? "bg-cat-yellow text-slate-950 shadow-md font-bold"
+                : "hover:bg-slate-500/10 active:scale-98"
+            }`}
+            style={{
+              color: activePath === "/logs" ? "#020617" : "var(--text-primary)",
+            }}
+          >
+            <Terminal className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" />
+            <span>Log Data CAN</span>
           </Link>
 
           {/* Menu Manajemen Pengguna: HANYA TAMPIL JIKA ROLE ADMIN (Kotak 'Admin' dihapus) */}

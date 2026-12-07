@@ -66,6 +66,10 @@ Adafruit_SSD1306 oled(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);
 #define SOURCE_ADDR_ENGINE  0x00 // Source Address Engine #1 SAE J1939
 #define SOURCE_ADDR_GATEWAY 0x27 // Source Address Gateway/Telematics SAE J1939
 
+// ISO 15765-4 / OBD-II CAN (11-bit Standard ID)
+constexpr uint32_t ISO_OBD_RESP_ECU_ID  = 0x7E8;
+constexpr uint8_t  ISO_SVC_CURRENT_RESP = 0x41;
+
 // ------------------------------------------------------------------------------
 // KONFIGURASI MQTT BROKER (EMQX CLOUD)
 // ------------------------------------------------------------------------------
@@ -79,6 +83,7 @@ char mqtt_client_id[40] = "ESP32_CAT950L_Gateway"; // Diisi unik berbasis MAC sa
 const char *TOPIC_TELEMETRY = "cat950l/telemetry";
 const char *TOPIC_ALERTS    = "cat950l/alerts";
 const char *TOPIC_STATUS    = "cat950l/status";
+const char *TOPIC_CANRAW    = "cat950l/canraw";
 
 // ------------------------------------------------------------------------------
 // OBJEK JARINGAN & MQTT
@@ -98,6 +103,10 @@ uint32_t makeJ1939Id(uint8_t priority, uint32_t pgn, uint8_t sourceAddress) {
 struct IngestedTelemetry {
   char jsonString[256];
   uint8_t state;
+};
+
+struct CanRawBatch {
+  char jsonString[600];
 };
 
 struct GatewayStatusSnapshot {
@@ -162,11 +171,15 @@ struct GatewayStatusSnapshot {
         tx_msg.data[1 + j] = (idx < len) ? (uint8_t)ssid[idx] : 0;
       }
       twai_transmit(&tx_msg, pdMS_TO_TICKS(2));
+      if (chunk + 1 < totalChunks) {
+        vTaskDelay(pdMS_TO_TICKS(2));
+      }
     }
   }
 };
 
 QueueHandle_t telemetryQueue;
+QueueHandle_t canRawQueue;
 volatile uint32_t totalTelemetrySent = 0;
 
 portMUX_TYPE gwStatusMux = portMUX_INITIALIZER_UNLOCKED;
@@ -329,11 +342,13 @@ void initTWAI() {
   twai_start();
 }
 
-void resetTWAI() {
-  twai_stop();
-  twai_driver_uninstall();
-  delay(2);
-  initTWAI();
+bool isCanTxHealthy() {
+  twai_status_info_t status;
+  if (twai_get_status_info(&status) != ESP_OK) return false;
+  return (status.state == TWAI_STATE_RUNNING) &&
+         (status.tx_error_counter <= 32) &&
+         (status.rx_error_counter <= 32) &&
+         (status.msgs_to_tx <= 2);
 }
 
 // ------------------------------------------------------------------------------
@@ -390,6 +405,8 @@ void connectMQTT() {
 
   updateGatewaySnapshot(false);
   unsigned long lastWifiReconnect = 0;
+  unsigned long retryBackoffMs = 2000;
+  constexpr unsigned long MAX_RETRY_BACKOFF_MS = 15000;
 
   while (true) {
     if (WiFi.status() == WL_CONNECTED) {
@@ -397,11 +414,12 @@ void connectMQTT() {
       if (mqttClient.connect(mqtt_client_id, mqtt_user, mqtt_pass)) {
         break;
       }
-      Serial.printf("[MQTT] Gagal connect (err=%d, rc=%d), retry 2s...\n",
-                    (int)mqttClient.lastError(), (int)mqttClient.returnCode());
+      Serial.printf("[MQTT] Gagal connect (err=%d, rc=%d), retry %lus...\n",
+                    (int)mqttClient.lastError(), (int)mqttClient.returnCode(),
+                    (unsigned long)(retryBackoffMs / 1000UL));
     } else {
       unsigned long nowRetry = millis();
-      if (nowRetry - lastWifiReconnect >= 10000) {
+      if (nowRetry - lastWifiReconnect >= 15000) {
         lastWifiReconnect = nowRetry;
         WiFi.reconnect();
       }
@@ -410,13 +428,19 @@ void connectMQTT() {
     digitalWrite(PIN_STATUS_LED, !digitalRead(PIN_STATUS_LED)); // Kedip saat mencoba konek
     updateGatewaySnapshot(false);
 
-    // Jeda 2 detik antar retry sambil tetap melayani OTA
-    for (int i = 0; i < 20; i++) {
+    // Exponential backoff antar retry (2s -> 4s -> 8s -> 15s) agar tidak spam burst RF Wi-Fi
+    unsigned long waitSteps = retryBackoffMs / 100UL;
+    for (unsigned long i = 0; i < waitSteps; i++) {
       if (otaInitialized) {
         ArduinoOTA.handle();
         otaServer.handleClient();
       }
       vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (retryBackoffMs < MAX_RETRY_BACKOFF_MS) {
+      retryBackoffMs = (retryBackoffMs * 2UL > MAX_RETRY_BACKOFF_MS)
+                           ? MAX_RETRY_BACKOFF_MS
+                           : (retryBackoffMs * 2UL);
     }
   }
 
@@ -639,8 +663,9 @@ void setupOTA() {
 // TASK CORE 0: WIFI MANAGER & MQTT NETWORK ENGINE (PRIORITAS TINGGI)
 // ------------------------------------------------------------------------------
 void mqttNetworkTask(void *pvParameters) {
-  // Pastikan mode Wi-Fi aktif sebagai Station (STA)
+  // Pastikan mode Wi-Fi aktif sebagai Station (STA) & batasi TX power agar rail 3.3V CAN stabil
   WiFi.mode(WIFI_STA);
+  WiFi.setTxPower(WIFI_POWER_15dBm);
 
   // Inisialisasi WiFiManager (Captive Portal jika belum ada WiFi tersimpan)
   WiFiManager wm;
@@ -683,6 +708,7 @@ void mqttNetworkTask(void *pvParameters) {
     ESP.restart();
   }
   setApModeActive(false);
+  WiFi.setTxPower(WIFI_POWER_15dBm);
 
   // Cetak laporan lengkap status Wi-Fi ke Serial Monitor
   Serial.println("\n=======================================================");
@@ -712,6 +738,7 @@ void mqttNetworkTask(void *pvParameters) {
   setBootDone();
 
   IngestedTelemetry packet;
+  CanRawBatch canRawPacket;
   unsigned long lastSnapshotRefresh = 0;
 
   while (true) {
@@ -773,6 +800,15 @@ void mqttNetworkTask(void *pvParameters) {
       }
     }
 
+    // Kirim batch frame CAN mentah (QoS 0 non-blocking, tiap ~2 detik) untuk menu Log Data CAN
+    if (canRawQueue != nullptr && xQueueReceive(canRawQueue, &canRawPacket, 0) == pdTRUE) {
+      CanRawBatch newerRaw;
+      while (xQueueReceive(canRawQueue, &newerRaw, 0) == pdTRUE) {
+        canRawPacket = newerRaw;
+      }
+      mqttClient.publish(TOPIC_CANRAW, canRawPacket.jsonString, false, 0);
+    }
+
     if (nowNet - lastSnapshotRefresh >= 250) {
       lastSnapshotRefresh = nowNet;
       updateGatewaySnapshot(mqttClient.connected());
@@ -800,8 +836,20 @@ void canIngestionTask(void *pvParameters) {
   unsigned long lastCanRxTime = 0;
   unsigned long lastRealCanRxTime = 0;
   unsigned long lastForwardTime = 0;
+  unsigned long lastCanRawPublish = 0;
+
+  // Snapshot frame CAN mentah 6 parameter untuk topik cat950l/canraw
+  uint32_t rawCanId[6] = {0};
+  uint8_t  rawCanDlc[6] = {0};
+  uint8_t  rawCanData[6][8] = {{0}};
+  bool     rawCanValid[6] = {false};
+  bool     rawCanIsIso = false;
+  static const char *const PARAM_KEYS[6] = {"RPM", "LOAD", "TEMP", "MAP", "SPD", "VOLT"};
+  static const char *const SAE_CODES[6]  = {"61444", "61443", "65262", "65270", "65265", "65271"};
+  static const char *const ISO_CODES[6]  = {"0x0C", "0x04", "0x05", "0x0B", "0x0D", "0x42"};
   unsigned long lastRequestTime = 0;
   unsigned long lastWatchdogCheck = 0;
+  unsigned long lastRecoveryAttempt = 0;
   unsigned long lastGwStatTx = 0;
   unsigned long lastGwNetTx = 0;
   unsigned long lastGwSsidTx = 0;
@@ -814,10 +862,75 @@ void canIngestionTask(void *pvParameters) {
   while (true) {
     unsigned long now = millis();
 
-    // 1. Terima dan decode frame SAE J1939 dari bus CAN fisik (CAN_H & CAN_L)
+    // 1. Terima dan decode frame SAE J1939 (29-bit) & ISO 15765-4 OBD-II (11-bit)
     twai_message_t rx_msg;
     while (twai_receive(&rx_msg, 0) == ESP_OK) {
-      if (!rx_msg.extd) continue;
+      if (!rx_msg.extd) {
+        if (rx_msg.identifier == ISO_OBD_RESP_ECU_ID &&
+            rx_msg.data_length_code >= 4 &&
+            rx_msg.data[1] == ISO_SVC_CURRENT_RESP) {
+          int8_t isoSlot = -1;
+          switch (rx_msg.data[2]) {
+            case 0x0C: { // RPM: ((A*256)+B)/4
+              if (rx_msg.data_length_code < 5) break;
+              uint16_t raw_rpm = ((uint16_t)rx_msg.data[3] << 8) | rx_msg.data[4];
+              cur_rpm = raw_rpm / 4;
+              isoSlot = 0;
+              break;
+            }
+            case 0x04: { // Engine Load: A*100/255
+              uint8_t load = (uint8_t)(((uint16_t)rx_msg.data[3] * 100U + 127U) / 255U);
+              cur_load = (load > 100) ? 100 : load;
+              isoSlot = 1;
+              break;
+            }
+            case 0x05: { // Coolant Temp: A - 40
+              cur_temp = (rx_msg.data[3] >= 40) ? (rx_msg.data[3] - 40) : 0;
+              isoSlot = 2;
+              break;
+            }
+            case 0x0B: { // MAP Boost: A kPa
+              cur_map = rx_msg.data[3];
+              isoSlot = 3;
+              break;
+            }
+            case 0x0D: { // Vehicle Speed: A km/h
+              cur_speed = rx_msg.data[3];
+              isoSlot = 4;
+              break;
+            }
+            case 0x42: { // System Voltage: ((A*256)+B)/1000 V
+              if (rx_msg.data_length_code < 5) break;
+              uint16_t mv = ((uint16_t)rx_msg.data[3] << 8) | rx_msg.data[4];
+              cur_volt = mv / 1000.0f;
+              isoSlot = 5;
+              break;
+            }
+            default:
+              break;
+          }
+          if (isoSlot >= 0) {
+            if (!rawCanIsIso) {
+              memset(rawCanValid, 0, sizeof(rawCanValid));
+              rawCanIsIso = true;
+            }
+            rawCanId[isoSlot] = rx_msg.identifier;
+            rawCanDlc[isoSlot] = (rx_msg.data_length_code > 8) ? 8 : rx_msg.data_length_code;
+            memcpy(rawCanData[isoSlot], rx_msg.data, 8);
+            rawCanValid[isoSlot] = true;
+
+            hasReceivedCan = true;
+            lastCanRxTime = now;
+            canRxFrameWindow++;
+            lastRealCanRxTime = now;
+            if (!currentCanBusOk) {
+              currentCanBusOk = true;
+              updateCanDiag(currentCanFps, true, true, lastRealCanRxTime);
+            }
+          }
+        }
+        continue;
+      }
 
       uint32_t pgn = (rx_msg.identifier >> 8) & 0x3FFFF;
       uint8_t pf = (rx_msg.identifier >> 16) & 0xFF;
@@ -830,59 +943,65 @@ void canIngestionTask(void *pvParameters) {
                           ((uint32_t)rx_msg.data[1] << 8) |
                           ((uint32_t)rx_msg.data[2] << 16);
         if (reqPgn == PGN_GW_STAT || reqPgn == PGN_GW_NET || reqPgn == PGN_GW_SSID) {
-          broadcastGatewayStatus(true, true);
+          if (isCanTxHealthy()) {
+            broadcastGatewayStatus(true, true);
+          }
         }
         continue;
       }
 
       if (rx_msg.data_length_code >= 8) {
-        bool validTelemetryFrame = true;
+        int8_t saeSlot = -1;
         switch (pgn) {
           case PGN_EEC1: { // 61444 (0xF004) - Engine Speed (SPN 190: 0.125 rpm/bit)
             uint16_t raw_j_rpm = (uint16_t)rx_msg.data[3] | ((uint16_t)rx_msg.data[4] << 8);
             cur_rpm = raw_j_rpm / 8;
-            hasReceivedCan = true;
-            lastCanRxTime = now;
+            saeSlot = 0;
             break;
           }
           case PGN_EEC2: { // 61443 (0xF003) - Engine Load (SPN 92: 1 %/bit)
             cur_load = (rx_msg.data[2] > 100) ? 100 : rx_msg.data[2];
-            hasReceivedCan = true;
-            lastCanRxTime = now;
+            saeSlot = 1;
             break;
           }
           case PGN_ET1: { // 65262 (0xFEEE) - Coolant Temp (SPN 110: 1 C/bit, offset -40 C)
             cur_temp = (rx_msg.data[0] >= 40) ? (rx_msg.data[0] - 40) : 0;
-            hasReceivedCan = true;
-            lastCanRxTime = now;
+            saeSlot = 2;
             break;
           }
           case PGN_IC1: { // 65270 (0xFEF6) - MAP Boost (SPN 102: 2 kPa/bit)
             uint16_t boost_kpa = (uint16_t)rx_msg.data[1] * 2;
             cur_map = (boost_kpa > 255) ? 255 : (uint8_t)boost_kpa;
-            hasReceivedCan = true;
-            lastCanRxTime = now;
+            saeSlot = 3;
             break;
           }
           case PGN_CCVS: { // 65265 (0xFEF1) - Vehicle Speed (SPN 84: 1/256 km/h/bit)
             uint16_t raw_spd = (uint16_t)rx_msg.data[1] | ((uint16_t)rx_msg.data[2] << 8);
             cur_speed = raw_spd / 256;
-            hasReceivedCan = true;
-            lastCanRxTime = now;
+            saeSlot = 4;
             break;
           }
           case PGN_VEP1: { // 65271 (0xFEF7) - System Voltage (SPN 168: 0.05 V/bit)
             uint16_t raw_v = (uint16_t)rx_msg.data[4] | ((uint16_t)rx_msg.data[5] << 8);
             cur_volt = raw_v * 0.05f;
-            hasReceivedCan = true;
-            lastCanRxTime = now;
+            saeSlot = 5;
             break;
           }
           default:
-            validTelemetryFrame = false;
             break;
         }
-        if (validTelemetryFrame) {
+        if (saeSlot >= 0) {
+          if (rawCanIsIso) {
+            memset(rawCanValid, 0, sizeof(rawCanValid));
+            rawCanIsIso = false;
+          }
+          rawCanId[saeSlot] = rx_msg.identifier;
+          rawCanDlc[saeSlot] = (rx_msg.data_length_code > 8) ? 8 : rx_msg.data_length_code;
+          memcpy(rawCanData[saeSlot], rx_msg.data, 8);
+          rawCanValid[saeSlot] = true;
+
+          hasReceivedCan = true;
+          lastCanRxTime = now;
           canRxFrameWindow++;
           lastRealCanRxTime = now;
           if (!currentCanBusOk) {
@@ -893,24 +1012,26 @@ void canIngestionTask(void *pvParameters) {
       }
     }
 
-    // 1b. Siarkan status IoT Gateway Node 3 ke Node 2 Display via bus CAN
-    if (now - lastGwStatTx >= 500) {
+    // 1b. Siarkan status IoT Gateway Node 3 ke Node 2 Display via bus CAN (hanya saat bus sehat)
+    if (now - lastGwStatTx >= 1000) {
       lastGwStatTx = now;
-      bool sendNet = (now - lastGwNetTx >= 1000);
-      bool sendSsid = (!ssidSentOnConnect) || (now - lastGwSsidTx >= 2000);
-      bool wifiUp = broadcastGatewayStatus(sendNet, sendSsid);
-      if (sendNet) lastGwNetTx = now;
-      if (wifiUp && sendSsid) {
-        lastGwSsidTx = now;
-        ssidSentOnConnect = true;
-      } else if (!wifiUp) {
-        ssidSentOnConnect = false;
+      if (isCanTxHealthy()) {
+        bool sendNet = (now - lastGwNetTx >= 2000);
+        bool sendSsid = (!ssidSentOnConnect) || (now - lastGwSsidTx >= 3000);
+        bool wifiUp = broadcastGatewayStatus(sendNet, sendSsid);
+        if (sendNet) lastGwNetTx = now;
+        if (wifiUp && sendSsid) {
+          lastGwSsidTx = now;
+          ssidSentOnConnect = true;
+        } else if (!wifiUp) {
+          ssidSentOnConnect = false;
+        }
       }
     }
 
-    // 2. Autonomous Polling: Jika Node 2 Display tidak mengirim request (misal Node 2 off),
-    //    Node 3 mengirimkan request PGN secara mandiri setiap 40 ms ke bus CAN
-    if ((now - lastCanRxTime > 250) && (now - lastRequestTime >= 40)) {
+    // 2. Autonomous Polling: Hanya aktif jika Node 2 benar-benar tidak mengirim request (> 1.5 detik)
+    //    dan bus CAN dalam kondisi sehat agar tidak bentrok dengan polling Node 2
+    if ((now - lastCanRxTime > 1500) && (now - lastRequestTime >= 100) && isCanTxHealthy()) {
       requestJ1939PGN(j1939Pgns[pgnIndex]);
       pgnIndex = (pgnIndex + 1) % 6;
       lastRequestTime = now;
@@ -955,24 +1076,65 @@ void canIngestionTask(void *pvParameters) {
       }
     }
 
-    // 4. Watchdog TWAI CAN: Pulihkan driver jika ada gangguan bus
+    // 3b. Kemas batch frame CAN mentah 6 parameter setiap 2 detik (untuk menu Log Data CAN)
+    if (hasReceivedCan && canRawQueue != nullptr && (now - lastCanRawPublish >= 2000)) {
+      lastCanRawPublish = now;
+      CanRawBatch batch;
+      int pos = snprintf(batch.jsonString, sizeof(batch.jsonString),
+                         "{\"proto\":\"%s\",\"f\":[", rawCanIsIso ? "ISO" : "SAE");
+      bool first = true;
+      for (int i = 0; i < 6; i++) {
+        if (!rawCanValid[i]) continue;
+        char idStr[14];
+        if (rawCanIsIso) {
+          snprintf(idStr, sizeof(idStr), "0x%03lX", (unsigned long)rawCanId[i]);
+        } else {
+          snprintf(idStr, sizeof(idStr), "0x%08lX", (unsigned long)rawCanId[i]);
+        }
+        int written = snprintf(
+            batch.jsonString + pos, sizeof(batch.jsonString) - (size_t)pos,
+            "%s{\"k\":\"%s\",\"c\":\"%s\",\"id\":\"%s\",\"dlc\":%u,\"d\":\"%02X %02X %02X %02X %02X %02X %02X %02X\"}",
+            first ? "" : ",",
+            PARAM_KEYS[i],
+            rawCanIsIso ? ISO_CODES[i] : SAE_CODES[i],
+            idStr,
+            (unsigned)rawCanDlc[i],
+            rawCanData[i][0], rawCanData[i][1], rawCanData[i][2], rawCanData[i][3],
+            rawCanData[i][4], rawCanData[i][5], rawCanData[i][6], rawCanData[i][7]);
+        if (written <= 0 || pos + written >= (int)sizeof(batch.jsonString) - 4) break;
+        pos += written;
+        first = false;
+      }
+      if (!first && pos < (int)sizeof(batch.jsonString) - 3) {
+        snprintf(batch.jsonString + pos, sizeof(batch.jsonString) - (size_t)pos, "]}");
+        if (xQueueSend(canRawQueue, &batch, 0) != pdTRUE) {
+          CanRawBatch droppedRaw;
+          xQueueReceive(canRawQueue, &droppedRaw, 0);
+          xQueueSend(canRawQueue, &batch, 0);
+        }
+      }
+    }
+
+    // 4. Pemulihan TWAI CAN Non-Destruktif: Gunakan twai_initiate_recovery() saat BUS_OFF saja
+    //    (tanpa uninstall/install driver yang memicu glitch pin TX ke Node 1 & Node 2)
     if (now - lastWatchdogCheck >= 250) {
       lastWatchdogCheck = now;
       twai_status_info_t status;
       if (twai_get_status_info(&status) == ESP_OK) {
-        bool busError = (status.state != TWAI_STATE_RUNNING) ||
-                        (status.tx_error_counter > 64) ||
-                        (status.rx_error_counter > 64);
-        bool rxTimeout = hasReceivedCan && (now - lastCanRxTime > 800);
-
-        // Latch fault hingga frame CAN valid benar-benar masuk kembali (cegah OLED bolak-balik)
-        if (busError) {
+        if (status.state == TWAI_STATE_BUS_OFF) {
           currentCanBusOk = false;
-        }
-
-        if (busError || rxTimeout) {
-          resetTWAI();
-          lastCanRxTime = now;
+          if (now - lastRecoveryAttempt >= 1500) {
+            lastRecoveryAttempt = now;
+            twai_initiate_recovery();
+          }
+        } else if (status.state == TWAI_STATE_STOPPED) {
+          currentCanBusOk = false;
+          if (now - lastRecoveryAttempt >= 1500) {
+            lastRecoveryAttempt = now;
+            twai_start();
+          }
+        } else if (status.state == TWAI_STATE_RECOVERING) {
+          currentCanBusOk = false;
         }
       }
       bool canLive = hasReceivedCan && (now - lastRealCanRxTime <= 1500);
@@ -1432,8 +1594,9 @@ void setup() {
   Serial.println("  HARDWARE: SN65HVD230 CAN BUS TRANSCEIVER (CAN_H & CAN_L)");
   Serial.println("=======================================================");
 
-  // Buat antrean antar-core (Queue kapasitas 10 paket)
+  // Buat antrean antar-core (Queue kapasitas 10 paket telemetri & 2 batch raw CAN)
   telemetryQueue = xQueueCreate(10, sizeof(IngestedTelemetry));
+  canRawQueue = xQueueCreate(2, sizeof(CanRawBatch));
 
   // 1. Task Jaringan & MQTT pada CORE 0
   xTaskCreatePinnedToCore(mqttNetworkTask, "MQTT_Network_Task", 8192, NULL, 2,

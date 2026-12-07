@@ -93,6 +93,31 @@ const char* const PGN_UNITS[6] = {
 };
 
 // ------------------------------------------------------------------------------
+// PROTOKOL ISO 15765-4 / OBD-II (11-BIT STANDARD ID, 500 KBPS)
+// ------------------------------------------------------------------------------
+enum class CanProtocol : uint8_t {
+  saeJ1939 = 0,
+  iso15765 = 1
+};
+
+CanProtocol activeProtocol = CanProtocol::saeJ1939;
+
+constexpr uint32_t ISO_OBD_REQ_FUNC_ID = 0x7DF;
+constexpr uint32_t ISO_OBD_RESP_ECU_ID = 0x7E8;
+constexpr uint8_t  ISO_SVC_CURRENT_DATA = 0x01;
+constexpr uint8_t  ISO_SVC_CURRENT_RESP = 0x41;
+
+constexpr uint8_t ISO_PID_LIST[6] = {
+  0x0C, 0x04, 0x05, 0x0B, 0x0D, 0x42
+};
+const char* const ISO_PID_NAMES[6] = {
+  "RPM ", "LOAD", "TEMP", "MAP ", "SPD ", "VOLT"
+};
+const uint32_t SAE_DEFAULT_CAN_IDS[6] = {
+  0x0CF00400, 0x0CF00300, 0x18FEEE00, 0x18FEF600, 0x18FEF100, 0x18FEF700
+};
+
+// ------------------------------------------------------------------------------
 // STRUKTUR GEOMETRI HALAMAN 1 (GAUGE CLUSTER)
 // ------------------------------------------------------------------------------
 const int Y_LINE[7] = {30, 74, 118, 162, 206, 250, 294};
@@ -275,6 +300,23 @@ void requestJ1939PGN(uint32_t targetPgn) {
   tx_msg.data[0] = (uint8_t)(targetPgn & 0xFF);
   tx_msg.data[1] = (uint8_t)((targetPgn >> 8) & 0xFF);
   tx_msg.data[2] = (uint8_t)((targetPgn >> 16) & 0xFF);
+  twai_transmit(&tx_msg, pdMS_TO_TICKS(5));
+}
+
+// ------------------------------------------------------------------------------
+// FUNGSI REQUEST PID ISO 15765-4 / OBD-II (11-BIT STANDARD ID: 0x7DF)
+// ------------------------------------------------------------------------------
+void requestIsoObdPid(uint8_t pid) {
+  twai_clear_transmit_queue();
+  twai_message_t tx_msg = {};
+  tx_msg.extd = 0;
+  tx_msg.rtr = 0;
+  tx_msg.data_length_code = 8;
+  tx_msg.identifier = ISO_OBD_REQ_FUNC_ID;
+  memset(tx_msg.data, 0x55, 8);
+  tx_msg.data[0] = 0x02;
+  tx_msg.data[1] = ISO_SVC_CURRENT_DATA;
+  tx_msg.data[2] = pid;
   twai_transmit(&tx_msg, pdMS_TO_TICKS(5));
 }
 
@@ -605,7 +647,11 @@ void drawFooter() {
     }
   } else if (currentPage == PAGE_J1939) {
     tft.setTextColor(tft.color565(255, 205, 0), footerBg);
-    tft.drawString("[●] TEKAN OK: RESET RX COUNTER", 155, 303);
+    if (activeProtocol == CanProtocol::saeJ1939) {
+      tft.drawString("[●] OK: GANTI KE ISO 15765-4", 155, 303);
+    } else {
+      tft.drawString("[●] OK: GANTI KE SAE J1939", 160, 303);
+    }
   } else if (currentPage == PAGE_IOT) {
     tft.setTextColor(tft.color565(0, 230, 118), footerBg);
     tft.drawString("[●] TEKAN OK: REFRESH STATUS IOT", 150, 303);
@@ -674,40 +720,54 @@ void drawPage1_Static() {
 // RENDER HALAMAN 2 (SAE J1939 NETWORK HEALTH & MONITOR FRAME)
 // ------------------------------------------------------------------------------
 void drawPage2_Static() {
+  tft.fillRect(0, 31, 480, 264, TFT_BLACK);
+
   // Banner Info Status Bus Atas
   tft.fillRect(5, 34, 470, 26, tft.color565(25, 32, 48));
   tft.drawRect(5, 34, 470, 26, tft.color565(50, 65, 95));
 
+  bool isIso = (activeProtocol == CanProtocol::iso15765);
   tft.setTextSize(1);
-  tft.setTextColor(tft.color565(0, 230, 118), tft.color565(25, 32, 48));
-  tft.drawString("BUS: SAE J1939 (500K EXT-ID)", 12, 43);
+  tft.setTextColor(isIso ? tft.color565(0, 210, 255) : tft.color565(0, 230, 118),
+                   tft.color565(25, 32, 48));
+  tft.drawString(isIso ? "BUS: ISO 15765-4 (500K 11-BIT)"
+                       : "BUS: SAE J1939 (500K 29-BIT)",
+                 12, 43);
 
   // Header Tabel Kolom
   tft.fillRect(5, 64, 470, 18, tft.color565(35, 45, 68));
   tft.setTextColor(tft.color565(255, 205, 0), tft.color565(35, 45, 68));
-  tft.drawString("PGN", 10, 69);
+  tft.drawString(isIso ? "PID" : "PGN", 10, 69);
   tft.drawString("NAME", 55, 69);
-  tft.drawString("29-BIT ID", 100, 69);
+  tft.drawString(isIso ? "11-BIT ID" : "29-BIT ID", 100, 69);
   tft.drawString("PAYLOAD DATA (HEX 8-BYTE)", 185, 69);
   tft.drawString("VALUE", 410, 69);
 
-  // Baris Statis Tabel (6 PGN)
+  // Baris Statis Tabel (6 PGN / 6 PID)
   for (int i = 0; i < 6; i++) {
     int y = 86 + (i * 32);
     tft.drawFastHLine(5, y + 28, 470, tft.color565(40, 50, 70));
 
     tft.setTextSize(1);
     tft.setTextColor(TFT_WHITE, TFT_BLACK);
-    char pgnBuf[10];
-    snprintf(pgnBuf, sizeof(pgnBuf), "%-5u", J1939_PGN_LIST[i]);
-    tft.drawString(pgnBuf, 10, y + 8);
+    char codeBuf[10];
+    if (isIso) {
+      snprintf(codeBuf, sizeof(codeBuf), "0x%02X ", ISO_PID_LIST[i]);
+    } else {
+      snprintf(codeBuf, sizeof(codeBuf), "%-5u", J1939_PGN_LIST[i]);
+    }
+    tft.drawString(codeBuf, 10, y + 8);
 
     tft.setTextColor(tft.color565(0, 210, 255), TFT_BLACK);
-    tft.drawString(PGN_NAMES[i], 55, y + 8);
+    tft.drawString(isIso ? ISO_PID_NAMES[i] : PGN_NAMES[i], 55, y + 8);
 
     tft.setTextColor(tft.color565(170, 180, 200), TFT_BLACK);
-    char idBuf[12];
-    snprintf(idBuf, sizeof(idBuf), "0x%08X", rawCanCanId[i]);
+    char idBuf[14];
+    if (isIso) {
+      snprintf(idBuf, sizeof(idBuf), "0x%03X     ", (unsigned)ISO_OBD_RESP_ECU_ID);
+    } else {
+      snprintf(idBuf, sizeof(idBuf), "0x%08X", (unsigned)rawCanCanId[i]);
+    }
     tft.drawString(idBuf, 95, y + 8);
   }
 
@@ -1775,11 +1835,26 @@ void handleNavigationButtons() {
                       currentPage, buzzerMuted ? "MUTED (Hening)" : "AKTIF (Normal)");
         drawFooter();
       } else if (currentPage == PAGE_J1939) {
-        // Reset Total RX Frames Counter
+        // Toggle Protokol CAN: SAE J1939 (29-bit) <-> ISO 15765-4 OBD-II (11-bit)
+        activeProtocol = (activeProtocol == CanProtocol::saeJ1939)
+                             ? CanProtocol::iso15765
+                             : CanProtocol::saeJ1939;
         totalCanFrames = 0;
         totalCanErrors = 0;
-        Serial.println("         >> AKSI HAL 4: Counter Total Frame J1939 berhasil di-reset ke 0!");
-        updatePage2_Dynamic();
+        frameCounterSec = 0;
+        pgnReqIndex = 0;
+        for (int i = 0; i < 6; i++) {
+          memset(rawCanPayload[i], 0xFF, 8);
+          rawCanCanId[i] = (activeProtocol == CanProtocol::iso15765)
+                               ? ISO_OBD_RESP_ECU_ID
+                               : SAE_DEFAULT_CAN_IDS[i];
+        }
+        Serial.printf("         >> AKSI HAL 4: Protokol CAN diganti ke -> %s\n",
+                      (activeProtocol == CanProtocol::saeJ1939)
+                          ? "SAE J1939 (29-bit)"
+                          : "ISO 15765-4 OBD-II (11-bit)");
+        drawPage2_Static();
+        drawFooter();
       } else if (currentPage == PAGE_IOT) {
         // Force Refresh Status IoT ke Node 3 via J1939 Request PGN 0xFF00
         Serial.println("         >> AKSI HAL 5: Refresh status Node 3 / IoT Cloud (Request PGN 0xFF00) dipicu!");
@@ -1895,17 +1970,92 @@ void loop() {
     lastRateCalcTime = now;
   }
 
-  // 4. KIRIM REQUEST PGN SAE J1939 KE NODE 1 SECARA ROUND-ROBIN TIAP 25 MS
+  // 4. KIRIM REQUEST KE NODE 1 SECARA ROUND-ROBIN TIAP 25 MS (SESUAI PROTOKOL AKTIF)
   if (now - lastRequestTime >= 25) {
-    requestJ1939PGN(J1939_PGN_LIST[pgnReqIndex]);
+    if (activeProtocol == CanProtocol::saeJ1939) {
+      requestJ1939PGN(J1939_PGN_LIST[pgnReqIndex]);
+    } else {
+      requestIsoObdPid(ISO_PID_LIST[pgnReqIndex]);
+    }
     pgnReqIndex = (pgnReqIndex + 1) % 6;
     lastRequestTime = now;
   }
 
-  // 5. TERIMA & DECODE FRAME SAE J1939 DARI BUS CAN
+  // 5. TERIMA & DECODE FRAME CAN (SAE J1939 29-BIT & ISO 15765-4 11-BIT)
   twai_message_t rx_msg;
   while (twai_receive(&rx_msg, 0) == ESP_OK) {
-    if (!rx_msg.extd) continue;
+    bool isEcuFrame = false;
+
+    if (!rx_msg.extd) {
+      // ISO 15765-4 / OBD-II Response (11-bit ID 0x7E8, Service 0x41)
+      if (activeProtocol == CanProtocol::iso15765 &&
+          rx_msg.identifier == ISO_OBD_RESP_ECU_ID &&
+          rx_msg.data_length_code >= 4 &&
+          rx_msg.data[1] == ISO_SVC_CURRENT_RESP) {
+        uint8_t pid = rx_msg.data[2];
+        switch (pid) {
+          case 0x0C: { // RPM: ((A*256)+B)/4
+            if (rx_msg.data_length_code < 5) break;
+            isEcuFrame = true;
+            memcpy(rawCanPayload[0], rx_msg.data, 8);
+            rawCanCanId[0] = rx_msg.identifier;
+            uint16_t raw_rpm = ((uint16_t)rx_msg.data[3] << 8) | rx_msg.data[4];
+            target_rpm = raw_rpm / 4;
+            if (!sync_rpm) { smooth_rpm = target_rpm; sync_rpm = true; }
+            break;
+          }
+          case 0x04: { // Engine Load: A*100/255
+            isEcuFrame = true;
+            memcpy(rawCanPayload[1], rx_msg.data, 8);
+            rawCanCanId[1] = rx_msg.identifier;
+            target_load = (uint8_t)(((uint16_t)rx_msg.data[3] * 100U + 127U) / 255U);
+            if (!sync_load) { smooth_load = target_load; sync_load = true; }
+            break;
+          }
+          case 0x05: { // Coolant Temp: A - 40
+            isEcuFrame = true;
+            memcpy(rawCanPayload[2], rx_msg.data, 8);
+            rawCanCanId[2] = rx_msg.identifier;
+            target_eng = (rx_msg.data[3] >= 40) ? (rx_msg.data[3] - 40) : 0;
+            if (!sync_eng) { smooth_eng = target_eng; sync_eng = true; }
+            break;
+          }
+          case 0x0B: { // MAP Boost: A kPa
+            isEcuFrame = true;
+            memcpy(rawCanPayload[3], rx_msg.data, 8);
+            rawCanCanId[3] = rx_msg.identifier;
+            target_map = rx_msg.data[3];
+            if (!sync_map) { smooth_map = target_map; sync_map = true; }
+            break;
+          }
+          case 0x0D: { // Vehicle Speed: A km/h
+            isEcuFrame = true;
+            memcpy(rawCanPayload[4], rx_msg.data, 8);
+            rawCanCanId[4] = rx_msg.identifier;
+            target_speed = rx_msg.data[3];
+            if (!sync_speed) { smooth_speed = target_speed; sync_speed = true; }
+            break;
+          }
+          case 0x42: { // Control Module Voltage: ((A*256)+B)/1000 V
+            if (rx_msg.data_length_code < 5) break;
+            isEcuFrame = true;
+            memcpy(rawCanPayload[5], rx_msg.data, 8);
+            rawCanCanId[5] = rx_msg.identifier;
+            uint16_t mv = ((uint16_t)rx_msg.data[3] << 8) | rx_msg.data[4];
+            target_volt = mv / 1000.0f;
+            if (!sync_volt) { smooth_volt = target_volt; sync_volt = true; }
+            break;
+          }
+        }
+      }
+      if (isEcuFrame) {
+        lastCanRxTime = now;
+        hasReceivedCanData = true;
+        totalCanFrames++;
+        frameCounterSec++;
+      }
+      continue;
+    }
 
     // Ekstrak 18-bit PGN dari 29-bit Extended Identifier SAE J1939
     // Format: [Priority 3b][DP 1b][PF 8b][PS 8b][SA 8b]
@@ -1915,11 +2065,9 @@ void loop() {
       pgn = pgn & 0x3FF00; // PDU1: PS adalah Destination Address
     }
 
-    bool isEcuFrame = false;
-
     switch (pgn) {
       case PGN_EEC1: { // 61444 - Engine Speed (SPN 190, Resolusi 0.125 rpm/bit)
-        if (rx_msg.data_length_code < 8) break;
+        if (activeProtocol != CanProtocol::saeJ1939 || rx_msg.data_length_code < 8) break;
         isEcuFrame = true;
         memcpy(rawCanPayload[0], rx_msg.data, 8);
         rawCanCanId[0] = rx_msg.identifier;
@@ -1929,7 +2077,7 @@ void loop() {
         break;
       }
       case PGN_EEC2: { // 61443 - Engine Load (SPN 92, Resolusi 1 %/bit)
-        if (rx_msg.data_length_code < 8) break;
+        if (activeProtocol != CanProtocol::saeJ1939 || rx_msg.data_length_code < 8) break;
         isEcuFrame = true;
         memcpy(rawCanPayload[1], rx_msg.data, 8);
         rawCanCanId[1] = rx_msg.identifier;
@@ -1938,7 +2086,7 @@ void loop() {
         break;
       }
       case PGN_ET1: { // 65262 - Coolant Temp (SPN 110, Resolusi 1 C/bit, offset -40 C)
-        if (rx_msg.data_length_code < 8) break;
+        if (activeProtocol != CanProtocol::saeJ1939 || rx_msg.data_length_code < 8) break;
         isEcuFrame = true;
         memcpy(rawCanPayload[2], rx_msg.data, 8);
         rawCanCanId[2] = rx_msg.identifier;
@@ -1947,7 +2095,7 @@ void loop() {
         break;
       }
       case PGN_IC1: { // 65270 - Boost / MAP (SPN 102, Resolusi 2 kPa/bit)
-        if (rx_msg.data_length_code < 8) break;
+        if (activeProtocol != CanProtocol::saeJ1939 || rx_msg.data_length_code < 8) break;
         isEcuFrame = true;
         memcpy(rawCanPayload[3], rx_msg.data, 8);
         rawCanCanId[3] = rx_msg.identifier;
@@ -1956,7 +2104,7 @@ void loop() {
         break;
       }
       case PGN_CCVS: { // 65265 - Ground Speed (SPN 84, Resolusi 1/256 km/h)
-        if (rx_msg.data_length_code < 8) break;
+        if (activeProtocol != CanProtocol::saeJ1939 || rx_msg.data_length_code < 8) break;
         isEcuFrame = true;
         memcpy(rawCanPayload[4], rx_msg.data, 8);
         rawCanCanId[4] = rx_msg.identifier;
@@ -1966,7 +2114,7 @@ void loop() {
         break;
       }
       case PGN_VEP1: { // 65271 - Battery Voltage (SPN 168, Resolusi 0.05 V/bit)
-        if (rx_msg.data_length_code < 8) break;
+        if (activeProtocol != CanProtocol::saeJ1939 || rx_msg.data_length_code < 8) break;
         isEcuFrame = true;
         memcpy(rawCanPayload[5], rx_msg.data, 8);
         rawCanCanId[5] = rx_msg.identifier;
