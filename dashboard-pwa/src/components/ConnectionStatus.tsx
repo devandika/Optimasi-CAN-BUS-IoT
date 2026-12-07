@@ -69,51 +69,55 @@ export const ConnectionStatus: React.FC<ConnectionStatusProps> = ({
         className="glass-subtle min-h-[34px] sm:min-h-[42px] px-2.5 sm:px-3.5 py-1 flex items-center gap-2 sm:gap-3 text-xs sm:text-sm"
         title={`Server: ${brokerHost}${topicName ? ` · Topik: ${topicName}` : ""}`}
       >
-        <span className="flex items-center gap-1.5 sm:gap-2">
+        <span className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <span
-            className={`relative w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full ${
+            className={`relative w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 ${
               hasSubscribedData ? "bg-emerald-500" : "bg-rose-500"
             }`}
           />
-          <span style={{ color: "var(--text-secondary)" }}>
-            <span className="hidden sm:inline">Broker </span>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
+            <span className="hidden sm:inline">Broker</span>
             <strong
-              className={
+              className={`inline-block w-[46px] ${
                 hasSubscribedData
                   ? "text-emerald-600 dark:text-emerald-400"
                   : "text-rose-600 dark:text-rose-400"
-              }
+              }`}
             >
               {hasSubscribedData ? "Online" : "Offline"}
             </strong>
           </span>
         </span>
 
-        <span className="h-3.5 sm:h-4 w-px" style={{ backgroundColor: "var(--glass-border-strong)" }} />
+        <span className="h-3.5 sm:h-4 w-px shrink-0" style={{ backgroundColor: "var(--glass-border-strong)" }} />
 
-        <span className="flex items-center gap-1.5 sm:gap-2">
+        <span className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <span
-            className={`relative w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full ${
+            className={`relative w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 ${
               hasSubscribedData ? "bg-emerald-500 live-dot" : "bg-slate-400"
             }`}
           />
-          <span style={{ color: hasSubscribedData ? "var(--text-secondary)" : "var(--text-muted)" }}>
+          <span
+            className="inline-block w-[118px] sm:w-[178px] truncate tabular-nums whitespace-nowrap"
+            style={{ color: hasSubscribedData ? "var(--text-secondary)" : "var(--text-muted)" }}
+          >
             {describeAge(secondsSinceData)}
           </span>
         </span>
 
-        {packetCount > 0 && (
-          <>
-            <span className="h-3.5 sm:h-4 w-px hidden md:inline-block" style={{ backgroundColor: "var(--glass-border-strong)" }} />
-            <span className="hidden md:inline-flex items-center gap-1.5 font-medium tabular-nums text-xs" style={{ color: "var(--text-secondary)" }}>
-              <Activity className="w-3.5 h-3.5 text-cat-yellow" />
-              <span>{packetCount.toLocaleString()} pkt</span>
-              {packetRate > 0 && (
-                <span style={{ color: "var(--text-muted)" }}>({packetRate.toFixed(1)}/s)</span>
-              )}
-            </span>
-          </>
-        )}
+        <span className="h-3.5 sm:h-4 w-px hidden md:inline-block shrink-0" style={{ backgroundColor: "var(--glass-border-strong)" }} />
+        <span
+          className="hidden md:inline-flex items-center justify-between gap-1.5 w-[148px] font-medium tabular-nums text-xs whitespace-nowrap shrink-0"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Activity className="w-3.5 h-3.5 text-cat-yellow shrink-0" />
+            <span>{packetCount.toLocaleString()} pkt</span>
+          </span>
+          <span style={{ color: "var(--text-muted)" }}>
+            ({packetRate.toFixed(1)}/s)
+          </span>
+        </span>
       </div>
 
       {isInstallable && (

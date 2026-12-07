@@ -432,7 +432,7 @@ export default function CanRawLogsPage() {
 
           {activeProto && hasLiveData && (
             <span
-              className={`min-h-[34px] sm:min-h-[42px] px-2.5 sm:px-3 rounded-lg text-xs font-bold inline-flex items-center border ${
+              className={`min-h-[34px] sm:min-h-[42px] w-[96px] justify-center rounded-lg text-xs font-bold inline-flex items-center border shrink-0 ${
                 activeProto === "ISO"
                   ? "bg-sky-500/10 text-sky-600 dark:text-sky-300 border-sky-500/30"
                   : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
@@ -467,7 +467,7 @@ export default function CanRawLogsPage() {
             <button
               type="button"
               onClick={() => setPaused((p) => !p)}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`min-h-[36px] w-[92px] justify-center rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
                 paused
                   ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                   : "bg-cat-yellow hover:bg-cat-yellowHover text-slate-950"
@@ -480,7 +480,7 @@ export default function CanRawLogsPage() {
             <button
               type="button"
               onClick={toggleAutoScroll}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+              className={`min-h-[36px] w-[146px] justify-center rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer shrink-0 ${
                 autoScroll
                   ? "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/35 hover:bg-sky-500/20"
                   : "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35 hover:bg-rose-500/20"
@@ -534,7 +534,7 @@ export default function CanRawLogsPage() {
 
           <div className="flex items-center gap-2">
             <span
-              className="text-xs font-medium tabular-nums"
+              className="inline-block w-[112px] text-right text-xs font-medium tabular-nums shrink-0"
               style={{ color: "var(--text-muted)" }}
             >
               {filteredRows.length} / {rows.length} frame

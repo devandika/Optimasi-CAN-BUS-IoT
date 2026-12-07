@@ -729,7 +729,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={toggleMute}
-            className={`${btn} glass-subtle`}
+            className={`${btn} glass-subtle sm:w-[92px] justify-center`}
             style={{ color: "var(--text-primary)" }}
             aria-label={isMuted ? "Aktifkan suara alarm" : "Bisukan suara alarm"}
             title={
