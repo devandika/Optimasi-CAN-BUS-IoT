@@ -323,16 +323,17 @@ export default function CanRawLogsPage() {
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (distanceFromBottom > 40 && autoScroll) {
       setAutoScroll(false);
-    } else if (distanceFromBottom <= 16 && !autoScroll) {
-      setAutoScroll(true);
     }
   }, [autoScroll]);
 
-  const scrollToBottom = useCallback(() => {
-    setAutoScroll(true);
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
+  const toggleAutoScroll = useCallback(() => {
+    setAutoScroll((prev) => {
+      const next = !prev;
+      if (next && scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+      return next;
+    });
   }, []);
 
   const handleClear = useCallback(() => {
@@ -478,17 +479,20 @@ export default function CanRawLogsPage() {
 
             <button
               type="button"
-              onClick={scrollToBottom}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+              onClick={toggleAutoScroll}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                 autoScroll
-                  ? "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/35"
-                  : "glass-subtle border-[var(--glass-border)]"
+                  ? "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/35 hover:bg-sky-500/20"
+                  : "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35 hover:bg-rose-500/20"
               }`}
-              style={!autoScroll ? { color: "var(--text-primary)" } : undefined}
-              title="Otomatis ikuti baris terbaru di bawah"
+              title={
+                autoScroll
+                  ? "Auto-Scroll aktif (klik untuk mematikan)"
+                  : "Auto-Scroll mati (klik untuk mengaktifkan)"
+              }
             >
               <ArrowDownToLine className="w-3.5 h-3.5" />
-              <span>{autoScroll ? "Auto-Scroll ON" : "Ke Bawah"}</span>
+              <span>{autoScroll ? "Auto-Scroll ON" : "Auto-Scroll OFF"}</span>
             </button>
 
             {/* Filter Protokol */}
