@@ -1,12 +1,12 @@
-# Tech Stack & Arsitektur Sistem: Simulator CAN-Bus Caterpillar 950L IoT
+# Tech Stack & Arsitektur Sistem: Simulator CAN-Bus Wheel Loader 18 Ton IoT
 
-> **Proyek:** Pengembangan Simulator Dual-Node CAN-Bus ECU Caterpillar 950L menjadi Sistem IoT Telemetri Multi-Node dengan Gateway MQTT dan Dashboard PWA.
+> **Proyek:** Pengembangan Simulator Dual-Node CAN-Bus ECU Wheel Loader 18 Ton menjadi Sistem IoT Telemetri Multi-Node Dual-Protokol dengan Gateway MQTT dan Dashboard PWA.
 
 ---
 
 ## 1. Arsitektur Perangkat Keras (Embedded Hardware)
 
-### Node 1: ECU Simulator (Caterpillar 950L Engine)
+### Node 1: ECU Simulator (Wheel Loader 18 Ton Engine)
 * **Mikrokontroler:** ESP32 DevKit V1 (Dual-Core Tensilica Xtensa 32-bit LX6 @ 240 MHz).
 * **Transceiver CAN:** SN65HVD230 (Logika 3.3V, proteksi bus diferensial).
 * **Sensor Emulasi:** 6x Potensiometer 10k $\Omega$ pada ADC 12-bit (RPM, Load, Temp, MAP Boost, Speed, Voltage).
@@ -38,7 +38,7 @@
 
 | Lapisan | Protokol | Spesifikasi Teknis |
 | :--- | :--- | :--- |
-| **Fieldbus (Mesin)** | **SAE J1939** | CAN 2.0B, 29-bit Identifier, 250/500 kbps.<br>- PGN 61444 (EEC1): Engine RPM (SPN 190)<br>- PGN 61443 (EEC2): Engine Load (SPN 92)<br>- PGN 65262 (ET1): Coolant Temp (SPN 110)<br>- PGN 65270 (IC1): MAP Boost (SPN 102)<br>- PGN 65265 (CCVS): Vehicle Speed (SPN 84)<br>- PGN 65271 (VEP1): System Voltage (SPN 168) |
+| **Fieldbus (Mesin)** | **Dual-Protokol SAE J1939 & ISO 15765-4** | CAN 2.0B (29-bit J1939 & 11-bit OBD-II), **250 kbps**.<br>- PGN 61444 / PID `0x0C`: Engine RPM (SPN 190)<br>- PGN 61443 / PID `0x04`: Engine Load (SPN 92)<br>- PGN 65262 / PID `0x05`: Coolant Temp (SPN 110)<br>- PGN 65270 / PID `0x0B`: MAP Boost (SPN 102)<br>- PGN 65265 / PID `0x0D`: Vehicle Speed (SPN 84)<br>- PGN 65271 / PID `0x42`: System Voltage (SPN 168) |
 | **Inter-ESP Link** | **UART Serial2** | Baudrate 115200 / 230400 bps, payload terstruktur (JSON/Binary Frame) dengan validasi checksum. |
 | **IoT Message Broker** | **MQTT over TLS/WSS** | **EMQX Cloud** (Managed Cloud Broker):<br>- Port 8883: MQTTS / TLS untuk ESP 3 (library `MQTT.h`)<br>- Port 8084: WSS (Secure WebSocket) untuk Web App PWA |
 | **QoS Level** | **QoS 1** | Memastikan pesan telemetri dan notifikasi status kritis/failure tidak hilang di jaringan. |
@@ -54,12 +54,13 @@
 | **PWA Engine** | **`@ducanh2912/next-pwa` / Serwist** | Web App dapat diinstal di desktop/smartphone (*installable app*), offline fallback, manifest PWA, dan auto-update (*Service Worker Cache Invalidation*). |
 | **Database** | **Supabase (PostgreSQL)** | Penyimpanan riwayat telemetri (*time-series logging*), histori alarm/failure mesin, dan konfigurasi threshold. |
 | **Real-time Pipeline** | **Direct MQTT over WSS (Opsi B)** | Browser PWA terhubung langsung via Secure WebSockets ke EMQX Cloud untuk visualisasi gauge/grafik zero-latency, dipadukan dengan sinkronisasi periodik ke Supabase. |
-| **UI Design System** | **Tailwind CSS + Lucide Icons + Canvas Gauges** | Desain industrial khas alat berat Caterpillar (CAT Yellow `#FFCD00`, Charcoal Black `#121212`), layout responsif, tipografi proporsional anti-font kerdil (mengadopsi filosofi *Apple Design System*). |
+| **UI Design System** | **Tailwind CSS + Lucide Icons + Canvas Gauges** | Desain industrial alat berat (Industrial Yellow `#FFCD00`, Charcoal Black `#121212`), layout responsif, tipografi proporsional anti-font kerdil (mengadopsi filosofi *Apple Design System*). |
 
 ---
 
 ## 4. Topik MQTT (Topic Structure)
 
-1. `cat950l/telemetry` $\rightarrow$ Payload data telemetri berkala (RPM, Load, Temp, MAP, Speed, Voltage, Timestamp, State).
-2. `cat950l/alerts` $\rightarrow$ Payload khusus saat terjadi kondisi Warning (State 2) atau Critical Failure (State 3).
-3. `cat950l/status` $\rightarrow$ Status gateway (Online/Offline) menggunakan fitur *Last Will and Testament* (LWT) MQTT.
+1. `wl18t/telemetry` $\rightarrow$ Payload data telemetri berkala (RPM, Load, Temp, MAP, Speed, Voltage, Timestamp, State).
+2. `wl18t/alerts` $\rightarrow$ Payload khusus saat terjadi kondisi Warning (State 2) atau Critical Failure (State 3).
+3. `wl18t/status` $\rightarrow$ Status gateway (Online/Offline) menggunakan fitur *Last Will and Testament* (LWT) MQTT.
+4. `wl18t/canraw` $\rightarrow$ Snapshot batch 6 frame CAN mentah (HEX 8-byte, ID, protokol SAE/ISO) untuk halaman Log Data CAN (`/logs`).

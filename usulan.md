@@ -1,7 +1,7 @@
 # Dokumen Spesifikasi Usulan Pengembangan Proyek
-**Projek:** Simulator Dual-Node SAE J1939 ECU Caterpillar 950L (IoT Enhanced)  
-**Target Modul:** Node 1 (ECU J1939), Node 2 (Display Hub) & Node 3 (IoT Gateway)  
-**Protokol Komunikasi Bus:** SAE J1939 (29-bit Extended Identifier @ 500 kbps)  
+**Projek:** Simulator Dual-Node CAN-Bus ECU Wheel Loader 18 Ton (IoT Enhanced)  
+**Target Modul:** Node 1 (ECU Dual-Protocol), Node 2 (Display Hub) & Node 3 (IoT Gateway)  
+**Protokol Komunikasi Bus:** Dual-Protokol SAE J1939 (29-bit) & ISO 15765-4 OBD-II (11-bit) @ 250 kbps  
 **Status Evaluasi:** Final Disetujui (Poin 1, 2, dan 4)
 
 ---
@@ -29,7 +29,7 @@ Mengubah panel instrumen Layar TFT 3.5" (ILI9488) pada **Node 2** menjadi **Digi
 
 ```text
 +-------------------------------------------------------------------------------+ Y = 0
-| [CAT 950L] CLUSTER [P1/3]                                 (●) (●) (●)         | HEADER
+| [WL 18T] CLUSTER [P1/3]                                     (●) (●) (●)         | HEADER
 |                                                          HIJ KUN MER          | STATIS
 +-------------------------------------------------------------------------------+ Y = 30
 |                                                                               |
@@ -66,7 +66,7 @@ X = 0                                                                         X 
 
 ```text
 +-------------------------------------------------------------------------------+ Y = 0
-| CAT 950L CLUSTER [P1/3]                                           (●) (●) (●) | [TAMBAHAN] HEADER STATIS
+| WL 18 TON MONITOR [P1/3]                                            (●) (●) (●) | [TAMBAHAN] HEADER STATIS
 +-------------------------------------------------------------------------------+ Y = 30
 | RPM      |   1850 REV  | [■■■■■■■■■■■■■■■■□□□□]              |     [OK]       | Y = 74
 |----------|-------------|-------------------------------------|----------------|
@@ -92,22 +92,22 @@ X = 0      X = 100       X = 240                               X = 435        X 
 ---
 
 ### B. Halaman 2: SAE J1939 Network Health & Frame Monitor (`[P2/3]`)
-*Menampilkan tabel data frame protokol SAE J1939 (29-bit Extended Identifier, PGN 61444, 61443, 65262, 65270, 65265, 65271) yang ter-update di tempat (Model B) dan status kesehatan bus 500 kbps.*
+*Menampilkan tabel data frame protokol SAE J1939 (29-bit Extended Identifier, PGN 61444, 61443, 65262, 65270, 65265, 65271) maupun ISO 15765-4 OBD-II (11-bit) yang ter-update di tempat (Model B) dan status kesehatan bus 250 kbps.*
 
 ```text
 +-------------------------------------------------------------------------------+ Y = 0
-| CAT 950L J1939-MON [P2/3]                                         (●) (●) (●) | HEADER
+| WL 18 TON J1939-MON [P2/3]                                        (●) (●) (●) | HEADER
 +-------------------------------------------------------------------------------+ Y = 30
 | PARAMETER     | PGN   | CAN ID     | PAYLOAD DATA (RAW HEX)  | RATE / STATUS  | Y = 50
 |---------------|-------|------------|-------------------------|----------------|
-| Engine Speed  | 61444 | 0CF00400   | FF FF FF D0 39 FF FF FF | 40 Hz [ACTIVE] | Y = 82
-| Engine Load   | 61443 | 0CF00300   | FF FF 40 FF FF FF FF FF | 40 Hz [ACTIVE] | Y = 114
-| Coolant Temp  | 65262 | 18FEEE00   | 80 FF FF FF FF FF FF FF | 40 Hz [ACTIVE] | Y = 146
-| MAP Boost     | 65270 | 18FEF600   | FF 47 FF FF FF FF FF FF | 40 Hz [ACTIVE] | Y = 178
-| Vehicle Speed | 65265 | 18FEF100   | FF 00 20 FF FF FF FF FF | 40 Hz [ACTIVE] | Y = 210
-| System Volt   | 65271 | 18FEF700   | FF FF FF FF 24 02 FF FF | 40 Hz [ACTIVE] | Y = 242
+| Engine Speed  | 61444 | 0CF00400   | FF FF FF D0 39 FF FF FF | 50 Hz [ACTIVE] | Y = 82
+| Engine Load   | 61443 | 0CF00300   | FF FF 40 FF FF FF FF FF | 50 Hz [ACTIVE] | Y = 114
+| Coolant Temp  | 65262 | 18FEEE00   | 80 FF FF FF FF FF FF FF | 50 Hz [ACTIVE] | Y = 146
+| MAP Boost     | 65270 | 18FEF600   | FF 47 FF FF FF FF FF FF | 50 Hz [ACTIVE] | Y = 178
+| Vehicle Speed | 65265 | 18FEF100   | FF 00 20 FF FF FF FF FF | 50 Hz [ACTIVE] | Y = 210
+| System Volt   | 65271 | 18FEF700   | FF FF FF FF 24 02 FF FF | 50 Hz [ACTIVE] | Y = 242
 +-------------------------------------------------------------------------------+
-| TOTAL RX: 34,820 Frames  | ERRORS: 0 Frames  | BUS STATE: RUNNING (500 kbps)  | Y = 285
+| TOTAL RX: 34,820 Frames  | ERRORS: 0 Frames  | BUS STATE: RUNNING (250 kbps)  | Y = 285
 +-------------------------------------------------------------------------------+
 | NAV: [<] HAL 1         |   [●] RESET PACKET COUNTER          |   [>] HAL 3    | Y = 320
 +-------------------------------------------------------------------------------+
@@ -127,19 +127,19 @@ X = 0           X = 98  X = 144      X = 204                   X = 364        X 
 
 ```text
 +-------------------------------------------------------------------------------+ Y = 0
-| CAT 950L IOT GATEWAY [P3/3]                                       (●) (●) (●) | HEADER
+| WL 18 TON IOT GATEWAY [P3/3]                                      (●) (●) (●) | HEADER
 +-------------------------------------------------------------------------------+ Y = 30
 | =================== NODE 3 - IOT GATEWAY & CLOUD LINK ===================== | Y = 48
 |                                                                               |
 | [ WI-FI CONNECTION ]                  [ MQTT CLOUD BROKER ]                   | Y = 70
-| • SSID     : CAT950L_HOTSPOT          • Host   : broker.emqx.io               |
+| • SSID     : WL18T_HOTSPOT            • Host   : broker.emqx.io               |
 | • IP Addr  : 192.168.4.15             • Port   : 1883 (TCP)                   |
 | • Sinyal   : -56 dBm (KUAT)           • Status : CONNECTED (QoS 1)            |
-| • MAC Addr : 24:6F:28:XX:XX:XX        • Topik  : cat950l/telemetry            |
+| • MAC Addr : 24:6F:28:XX:XX:XX        • Topik  : wl18t/telemetry              |
 |                                                                               |
 |-------------------------------------------------------------------------------| Y = 175
 | [ THROUGHPUT & INTEGRASI WEB PWA ]                                            | Y = 195
-| • CAN Bus Link (CAN_H & CAN_L)        : 500 kbps (CAN BUS ONLINE)             |
+| • CAN Bus Link (CAN_H & CAN_L)        : 250 kbps (CAN BUS ONLINE)             |
 | • Total Telemetri Terunggah           : 1,845 Paket                           |
 | • Interval Unggah Data                : ~1.0 Detik                            |
 | • Web PWA & Supabase Sinkronisasi     : ONLINE & SYNCED                       |
@@ -189,7 +189,7 @@ Sistem menggunakan **3 Push Button Tactile** yang dipasang sejajar di bawah atau
 | 2 | **Geometri Header & Layout** | **Baris 64 – 75** | • Sesuaikan batas Y Header ke `Y_HEADER_HEIGHT = 30;`.<br>• Tentukan koordinat 3 lingkaran indikator: `LED_GREEN_X = 425`, `LED_YELLOW_X = 445`, `LED_RED_X = 465`, `LED_Y = 15`, `LED_R = 6`. |
 | 3 | **Fungsi Gambar Lampu Virtual di Header** | **Baris 260 – 290** (fungsi render baru) | • Buat fungsi `renderVirtualIndicators(uint8_t overallState, bool blinkSlow, bool blinkFast)`:<br>- Menggambar 3 bulatan menggunakan `tft.fillCircle(...)`.<br>- Jika state = 1 (Normal): Hijau terang, Kuning gelap, Merah gelap.<br>- Jika state = 2 (Caution): Hijau gelap, Kuning terang/kedip santai (800ms), Merah gelap.<br>- Jika state = 3 (Alarm): Hijau gelap, Kuning gelap, Merah terang/kedip cepat (300ms). |
 | 4 | **Fungsi Gambar Tiap Halaman (Body Dinamis)** | **Baris 380 – 500** | • Pecah fungsi tampilan menjadi:<br>  - `drawPage1_Gauges()`: Memuat grid dan bar telemetri mesin yang sudah ada.<br>  - `drawPage2_CANHealth()`: Menampilkan tabel statis PGN 61444, 61443, 65262, 65270, 65265, 65271, raw hex, update rate Hz, dan total paket diterima.<br>  - `drawPage3_IoTStatus()`: Menampilkan status WiFi SSID, IP, RSSI, status koneksi MQTT Broker, dan total paket terunggah.<br>• Buat fungsi transisi: `switchPage(uint8_t targetPage)` yang hanya membersihkan area body: `tft.fillRect(0, 31, 480, 289, TFT_BLACK)`. |
-| 5 | **Inisialisasi Setup Hardware** | **Baris 942 – 975** (`setup()`) | • Inisialisasi pin tombol: `pinMode(PIN_BTN_PREV, INPUT_PULLUP);`, `pinMode(PIN_BTN_OK, INPUT_PULLUP);`, `pinMode(PIN_BTN_NEXT, INPUT_PULLUP);`.<br>• Gambar teks header ringkas: `"CAT 950L CLUSTER [P1/3]"` pada koordinat `(10, 8)` agar tidak menabrak 3 bulatan LED di kanan. |
+| 5 | **Inisialisasi Setup Hardware** | **Baris 942 – 975** (`setup()`) | • Inisialisasi pin tombol: `pinMode(PIN_BTN_PREV, INPUT_PULLUP);`, `pinMode(PIN_BTN_OK, INPUT_PULLUP);`, `pinMode(PIN_BTN_NEXT, INPUT_PULLUP);`.<br>• Gambar teks header ringkas: `"WL 18 TON MONITOR"` pada koordinat `(86, 7)` agar tidak menabrak 3 bulatan LED di kanan. |
 | 6 | **Penanganan Tombol & Serial di Loop** | **Baris 1014 – 1055** (`loop()`) | • Tambahkan pemanggilan `handleNavigationButtons()` untuk membaca klik tombol dengan debouncing 50ms dan logika looping `1 ➡️ 2 ➡️ 3 ➡️ 1`.<br>• Tambahkan pembacaan `Serial2` untuk menerima paket JSON status dari ESP 3 dan menyimpannya ke variabel status IoT. |
 
 ---
@@ -198,7 +198,7 @@ Sistem menggunakan **3 Push Button Tactile** yang dipasang sejajar di bawah atau
 
 | No | Bagian Kode | Estimasi Baris | Rencana Perubahan |
 |---|---|---|---|
-| 1 | **Transceiver CAN Bus SN65HVD230 (TWAI)** | **Baris 30 – 85** | • Ganti UART2 dengan driver TWAI CAN ESP32:<br>`#define CAN_TX_PIN 21`<br>`#define CAN_RX_PIN 22`<br>• Inisialisasi bus CAN 500 kbps: `initTWAI()`, auto-reset watchdog: `resetTWAI()`. |
+| 1 | **Transceiver CAN Bus SN65HVD230 (TWAI)** | **Baris 30 – 85** | • Ganti UART2 dengan driver TWAI CAN ESP32:<br>`#define CAN_TX_PIN 21`<br>`#define CAN_RX_PIN 22`<br>• Inisialisasi bus CAN 250 kbps: `initTWAI()`, pemulihan non-destruktif `twai_initiate_recovery()`. |
 | 2 | **CAN Ingestion & J1939 Decoder di Core 1** | **Baris 240 – 330** | • Task `canIngestionTask` menerima frame SAE J1939 29-bit langsung dari `CAN_H` & `CAN_L`.<br>• Decode PGN EEC1 (RPM), EEC2 (Load), ET1 (Temp), IC1 (MAP), CCVS (Speed), VEP1 (Volt).<br>• Hitung health state (0: Cold, 1: Normal, 2: Warning, 3: Alarm) dan kemas JSON telemetri ke Queue FreeRTOS.<br>• Fitur Autonomous Request: jika bus sepi >250ms (Node 2 off), Node 3 otomatis meminta PGN ke Node 1. |
 | 3 | **Broadcast Status Gateway ke Bus CAN di Core 0** | **Baris 85 – 120 & 220 – 235** | • Kirim frame status gateway (WiFi, MQTT, RSSI, Tx Count) ke bus CAN menggunakan PGN 65280 (Proprietary B, SA 0x27) setiap 2,5 detik agar bisa dibaca langsung oleh Layar Node 2 tanpa kabel serial. |
 

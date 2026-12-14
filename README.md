@@ -1,10 +1,10 @@
-# Ekosistem Simulator & IoT Telemetri CAN-Bus Caterpillar 950L
+# Ekosistem Simulator & IoT Telemetri CAN-Bus Wheel Loader 18 Ton
 
 > **Judul Proyek Awal:**  
-> *"Rancang Bangun Simulator Dual-Node CAN-Bus ECU Caterpillar 950L Berbasis ESP32, Transceiver SN65HVD230, dan Gateway ELM327 Menggunakan Pengendali Tampilan TFT ILI9488 Terintegrasi."*
+> *"Rancang Bangun Simulator Dual-Node CAN-Bus ECU Wheel Loader 18 Ton Berbasis ESP32, Transceiver SN65HVD230, dan Gateway ELM327 Menggunakan Pengendali Tampilan TFT ILI9488 Terintegrasi."*
 >
-> **Pengembangan Terkini (IoT & Heavy Duty Standard):**  
-> *"Sistem Telemetri Alat Berat Caterpillar 950L Berbasis Standar SAE J1939 (29-bit CAN), Arsitektur 3-Node ESP32 Dual-Core, Gateway Cloud MQTT.h (QoS 1), EMQX Cloud, dan Dashboard Industri Next.js PWA (Vercel & Supabase)."*
+> **Pengembangan Terkini (IoT & Heavy Duty Dual-Protocol Standard):**  
+> *"Sistem Telemetri Alat Berat Wheel Loader 18 Ton Berbasis Dual-Protokol SAE J1939 (29-bit) & ISO 15765-4 OBD-II (11-bit) @ 250 kbps, Arsitektur 3-Node ESP32 Dual-Core, Gateway Cloud MQTT.h (QoS 1), EMQX Cloud, dan Dashboard Industri Next.js PWA (Vercel & Supabase)."*
 
 ---
 
@@ -32,7 +32,7 @@ Proyek ini mempertahankan integritas kode lama sekaligus menyediakan implementas
   - **Core 0:** Manajemen koneksi Wi-Fi (WiFiManager / STA) dan klien **`MQTT.h`** mengunggah data dengan jaminan **QoS 1** ke **EMQX Cloud**.
   - **Core 1:** Ingestion data UART2 dari Node 2 dan parsing payload JSON.
 * [`dashboard-pwa/`](dashboard-pwa/) — **Dashboard Web App PWA (Next.js):**
-  - Antarmuka industrial dark mode khas Caterpillar (`#FFCD00`).
+  - Antarmuka industrial dark/light mode alat berat (`#FFCD00`).
   - Koneksi langsung *MQTT over WebSockets (WSS)* ke EMQX Cloud untuk jarum/bar meter *real-time* nol latensi.
   - PWA *installable* di smartphone/laptop dengan kapabilitas *auto-update*.
   - Riwayat telemetri dan log alarm terhubung ke **Supabase** (PostgreSQL).
@@ -60,7 +60,7 @@ Agar Vercel dapat mendeteksi dan melakukan build otomatis tanpa error `404 NOT F
 
 ---
 
-## 📊 Pemetaan Parameter SAE J1939 (Caterpillar 950L)
+## 📊 Pemetaan Parameter SAE J1939 & ISO 15765-4 (Wheel Loader 18 Ton)
 
 | Parameter Mesin | PGN J1939 | SPN | Skala / Resolusi | Ambang Normal | Peringatan (Warning) | Bahaya (Critical Alarm) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -90,22 +90,22 @@ Agar Vercel dapat mendeteksi dan melakukan build otomatis tanpa error `404 NOT F
    - `Node1_ECU_J1939.ino` ke ESP 1.
    - `Node2_Display_Hub.ino` ke ESP 2 (pastikan library `TFT_eSPI` terpasang).
    - `Node3_IoT_Gateway.ino` ke ESP 3 (pastikan library `MQTT` by 256dpi, `WiFiManager`, dan `ArduinoJson` terpasang).
-5. Pada ESP 3, hubungkan ponsel/laptop ke Wi-Fi AP **`CAT950L-Gateway-AP`** (Password: `caterpillar950l`) untuk memasukkan nama Wi-Fi dan password internet Anda.
+5. Pada ESP 3, hubungkan ponsel/laptop ke Wi-Fi AP **`WL18T-Gateway-AP`** (terbuka tanpa password) untuk memasukkan nama Wi-Fi dan password internet Anda.
 
 ### 2. Pembaruan Firmware Nirkabel (Dual-Mode Wi-Fi OTA)
 Ketiga node telah dilengkapi sistem Wi-Fi OTA ganda (ArduinoOTA + WebOTA) tanpa mengganggu fungsionalitas utama:
 * **Mode 1 - Arduino IDE Network Port (ArduinoOTA):**
   - Hubungkan laptop ke jaringan Wi-Fi / Hotspot yang sama dengan node.
   - Di Arduino IDE, pilih menu **Tools -> Port -> Network Ports**:
-    - `CAT950L-Node1-ECU at 192.168.x.x`
-    - `CAT950L-Node2-Display at 192.168.x.x`
-    - `CAT950L-Node3-Gateway at 192.168.x.x`
+    - `WL18T-Node1-ECU at 192.168.x.x`
+    - `WL18T-Node2-Display at 192.168.x.x`
+    - `WL18T-Node3-Gateway at 192.168.x.x`
   - Klik tombol **Upload** untuk flash firmware langsung melalui Wi-Fi.
 * **Mode 2 - Web Browser OTA (WebOTA):**
   - Buka browser (Chrome/Edge di PC atau HP) ke alamat:
-    - Node 1: `http://CAT950L-Node1-ECU.local` atau `http://<IP_NODE_1>`
-    - Node 2: `http://CAT950L-Node2-Display.local` atau `http://<IP_NODE_2>`
-    - Node 3: `http://CAT950L-Node3-Gateway.local` atau `http://<IP_NODE_3>`
+    - Node 1: `http://WL18T-Node1-ECU.local` atau `http://<IP_NODE_1>`
+    - Node 2: `http://WL18T-Node2-Display.local` atau `http://<IP_NODE_2>`
+    - Node 3: `http://WL18T-Node3-Gateway.local` atau `http://<IP_NODE_3>`
   - Unggah file biner hasil kompilasi (`.bin` dari menu *Sketch -> Export Compiled Binary*) dan klik **Flash Firmware**.
 
 ### 3. Menjalankan Dashboard Web App PWA (`dashboard-pwa`)

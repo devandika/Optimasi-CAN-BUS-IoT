@@ -1,5 +1,5 @@
 # Product Requirements Document (PRD)
-## Sistem IoT Telemetri Alat Berat Caterpillar 950L Berbasis SAE J1939, Multi-Node ESP32, MQTT QoS 1, & Next.js PWA
+## Sistem IoT Telemetri Alat Berat Wheel Loader 18 Ton Berbasis Dual-Protokol SAE J1939 & ISO 15765-4, Multi-Node ESP32, MQTT QoS 1, & Next.js PWA
 
 ---
 
@@ -10,7 +10,7 @@
 ---
 
 ## 1. Deskripsi & Tujuan Produk
-Produk ini adalah sistem pemantauan telemetri terintegrasi untuk alat berat **Caterpillar 950L Wheel Loader**. Sistem bertransformasi dari simulator bus lokal lama (OBD-II 11-bit) menjadi ekosistem IoT standar industri alat berat sesungguhnya (**SAE J1939 29-bit CAN**), didukung oleh arsitektur **3-Node ESP32** pemroses ganda (FreeRTOS dual-core), gateway cloud terproteksi dengan jaminan pesan **MQTT QoS 1** (`MQTT.h`), serta aplikasi web dashboard **Next.js PWA** yang dapat diinstal langsung dan berjalan real-time via Vercel dan Supabase.
+Produk ini adalah sistem pemantauan telemetri terintegrasi untuk alat berat **Wheel Loader 18 Ton**. Sistem bertransformasi dari simulator bus lokal lama menjadi ekosistem IoT Dual-Protokol (**SAE J1939 29-bit & ISO 15765-4 OBD-II 11-bit @ 250 kbps**), didukung oleh arsitektur **3-Node ESP32** pemroses ganda (FreeRTOS dual-core), gateway cloud terproteksi dengan jaminan pesan **MQTT QoS 1** (`MQTT.h`), serta aplikasi web dashboard **Next.js PWA** yang dapat diinstal langsung dan berjalan real-time via Vercel dan Supabase.
 
 ---
 
@@ -27,9 +27,9 @@ Produk ini adalah sistem pemantauan telemetri terintegrasi untuk alat berat **Ca
 
 ## 3. Fitur Utama & Kriteria Penerimaan (Acceptance Criteria)
 
-### A. Node 1: ECU Simulator Caterpillar 950L (`Node1_ECU_J1939.ino`)
+### A. Node 1: ECU Simulator Wheel Loader 18 Ton (`Node1_ECU_J1939.ino`)
 * **Input:** 6 Potensiometer 10k pada ADC1 ESP32 (GPIO 32, 33, 34, 35, 25, 26).
-* **Protokol:** SAE J1939 (CAN 2.0B 29-bit Extended Frame, baudrate 250 kbps / 500 kbps).
+* **Protokol:** Dual-Protokol SAE J1939 (29-bit Extended Frame) & ISO 15765-4 OBD-II (11-bit Standard Frame), baudrate **250 kbps**.
 * **Broadcast PGN:**
   - PGN 61444 (`0xF004` - EEC1): Engine RPM (SPN 190, 0.125 rpm/bit) - Broadcast setiap 20-50 ms.
   - PGN 61443 (`0xF003` - EEC2): Engine Load (SPN 92, 1%/bit) - Broadcast setiap 50 ms.
@@ -56,7 +56,7 @@ Produk ini adalah sistem pemantauan telemetri terintegrasi untuk alat berat **Ca
 * **MQTT Client Stack:**
   - **Wajib menggunakan library `#include <MQTT.h>`** (`256dpi/arduino-mqtt`). Dilarang menggunakan PubSubClient.
   - **Jaminan Pengiriman:** Menggunakan **QoS 1** (memerlukan konfirmasi PUBACK).
-  - Topik MQTT: `cat950l/telemetry` (data periodik), `cat950l/alerts` (notifikasi anomali/failure), `cat950l/status` (LWT online/offline).
+  - Topik MQTT: `wl18t/telemetry` (data periodik), `wl18t/alerts` (notifikasi anomali/failure), `wl18t/status` (LWT online/offline), `wl18t/canraw` (trace frame CAN mentah).
 * **Kriteria Selesai:** ESP32 Node 3 mem-publish data telemetri ke EMQX Cloud dengan QoS 1 tanpa membuat thread UART kehilangan paket data.
 
 ### D. Web App PWA Dashboard (`/dashboard-pwa`)
@@ -83,7 +83,7 @@ Merujuk pada prinsip *Apple Design System* (`apple-design`, `liquid-glass-design
     - Background Utama: *Deep Obsidian Slate* (`#090D14` dengan bias cahaya halus tanpa grid kotak-kotak).
     - Permukaan Kaca (*Glass Surface*): `rgba(255, 255, 255, 0.05)` dengan `backdrop-filter: blur(20px) saturate(180%)`, border 4-sisi `rgba(255, 255, 255, 0.09)`, dan *inner specular highlight*.
     - Teks Utama: Crisp Alabaster (`#F8FAFC`), Teks Sekunder: Cool Slate (`#94A3B8`).
-  - **Warna Status Fungsional:** Normal/Optimal (`#10B981` / `#059669`), Warning (`#F59E0B` / `#D97706`), Critical (`#EF4444` / `#DC2626`), Cold (`#0EA5E9` / `#0284C7`), dan Aksen Caterpillar (`#FFCD00` / `#D97706`).
+  - **Warna Status Fungsional:** Normal/Optimal (`#10B981` / `#059669`), Warning (`#F59E0B` / `#D97706`), Critical (`#EF4444` / `#DC2626`), Cold (`#0EA5E9` / `#0284C7`), dan Aksen Industrial Yellow (`#FFCD00` / `#D97706`).
 
 * **Hierarki Layout & Instrumen Lingkaran (Anti Copy-Paste 6 Kotak Identik):**
   - **Baris 1 (2 Hero Primary Cards):** Menampilkan **Engine Speed (RPM)** dan **Coolant Temp (°C)** dalam ukuran kartu besar (2 kolom utama) dengan indikator **Circular Arc Gauge** presisi tinggi yang telah dioptimalkan (track kaca halus, penanda ambang *warn/crit* bersih tanpa pendaran neon norak) dan angka *Jumbo Readout* di bagian tengah/samping.

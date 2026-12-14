@@ -509,7 +509,7 @@ export default function DashboardPage() {
     const samples = recordedLog.length > 0 ? recordedLog : [telemetry];
     const exportPayload = {
       equipment: "Wheel Loader 18 Ton",
-      protocol: "Dual-Protocol SAE J1939 (29-bit) & ISO 15765-4 OBD-II (11-bit) @ 500 kbps",
+      protocol: "Dual-Protocol SAE J1939 (29-bit) & ISO 15765-4 OBD-II (11-bit) @ 250 kbps",
       broker: `${activeBroker.host}:${activeBroker.port}`,
       exportedAt: new Date().toISOString(),
       totalSamples: samples.length,

@@ -1,11 +1,11 @@
 # Dokumentasi Pemetaan Pin (GPIO Mapping)
-## Sistem IoT Telemetri Alat Berat Caterpillar 950L (3-Node ESP32)
+## Sistem IoT Telemetri Alat Berat Wheel Loader 18 Ton (3-Node ESP32)
 
 Dokumen ini merangkum seluruh alokasi pin GPIO untuk ketiga mikrokontroler ESP32 DevKit V1 30-Pin beserta koneksi periferalnya.
 
 ---
 
-## 1. Node 1: ECU Simulator Caterpillar 950L (`Node1_ECU_J1939.ino`)
+## 1. Node 1: ECU Simulator Wheel Loader 18 Ton (`Node1_ECU_J1939.ino`)
 
 Node 1 bertindak sebagai mesin virtual yang membaca 6 parameter analog dari potensiometer dan menyiarkan data ke bus CAN fisik via protokol SAE J1939.
 
