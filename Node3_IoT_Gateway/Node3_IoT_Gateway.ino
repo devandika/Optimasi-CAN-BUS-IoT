@@ -335,7 +335,7 @@ void initTWAI() {
       (gpio_num_t)CAN_TX_PIN, (gpio_num_t)CAN_RX_PIN, TWAI_MODE_NORMAL);
   g_config.tx_queue_len = 10;
   g_config.rx_queue_len = 20;
-  twai_timing_config_t t_config = TWAI_TIMING_CONFIG_500KBITS();
+  twai_timing_config_t t_config = TWAI_TIMING_CONFIG_250KBITS();
   twai_filter_config_t f_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
   twai_driver_install(&g_config, &t_config, &f_config);
@@ -536,7 +536,7 @@ void setupOTA() {
                   "</style></head><body><div class='card'>"
                   "<h2>WL 18 TON FIRMWARE UPDATE</h2>"
                   "<p><span class='badge'>Node 3: IoT Gateway CAN-to-MQTT</span></p>"
-                  "<p>IP: " + WiFi.localIP().toString() + " &middot; CAN 500 kbps</p>"
+                  "<p>IP: " + WiFi.localIP().toString() + " &middot; CAN 250 kbps</p>"
                   "<div class='grid'>"
                   "<div class='stat'><small>Uptime</small><strong id='st-up'>" + String(upBuf) + "</strong></div>"
                   "<div class='stat'><small>Wi-Fi RSSI</small><strong id='st-rssi'>" + String((int)snap.rssi) + " dBm</strong></div>"

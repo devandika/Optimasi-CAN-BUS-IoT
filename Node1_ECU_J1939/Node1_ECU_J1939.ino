@@ -95,12 +95,23 @@ constexpr uint8_t ISO_PID_MAP   = 0x0B; // Intake Manifold Pressure: A kPa
 constexpr uint8_t ISO_PID_SPEED = 0x0D; // Vehicle Speed: A km/h
 constexpr uint8_t ISO_PID_VOLT  = 0x42; // Control Module Voltage: ((A*256)+B)/1000 V
 
-// Waktu terakhir menerima request J1939 dari Node 2 (untuk Watchdog Auto-Reset)
+// Waktu terakhir menerima request CAN & pemulihan TWAI 2-level anti-macet
 unsigned long lastRxFromNode2 = 0;
 unsigned long lastWatchdogCheck = 0;
+unsigned long lastRecoveryAttempt = 0;
+unsigned long recoveringSince = 0;
+unsigned long lastHardResetTime = 0;
+unsigned long lastDiagPrint = 0;
+uint32_t diagRxCount = 0;
+uint32_t diagTxFailCount = 0;
 
-// Cache nilai ADC & EMA filter agar pembacaan potensio bebas loncatan noise
+// Sampling ADC kontinu + Adaptive EMA agar potensio instan tanpa noise
+constexpr uint8_t ADC_PINS[6] = {
+  PIN_RPM, PIN_LOAD, PIN_ENG_TMP, PIN_MAP, PIN_SPEED, PIN_VOLT
+};
 float emaAdc[6] = {-1, -1, -1, -1, -1, -1};
+int latestAdc[6] = {0, 0, 0, 0, 0, 0};
+unsigned long lastAdcSampleTime = 0;
 int cachedAdcSpeed = 0;
 int cachedAdcVolt  = 0;
 
@@ -112,11 +123,24 @@ void initTWAI() {
   twai_general_config_t g_config = TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)TX_PIN, (gpio_num_t)RX_PIN, TWAI_MODE_NORMAL);
   g_config.tx_queue_len = 5;
   g_config.rx_queue_len = 15;
-  twai_timing_config_t t_config = TWAI_TIMING_CONFIG_500KBITS();
+  twai_timing_config_t t_config = TWAI_TIMING_CONFIG_250KBITS();
   twai_filter_config_t f_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
   twai_driver_install(&g_config, &t_config, &f_config);
   twai_start();
+}
+
+void sendCanFrameFresh(const twai_message_t &msg) {
+  twai_status_info_t status;
+  if (twai_get_status_info(&status) == ESP_OK) {
+    if (status.state != TWAI_STATE_RUNNING) return;
+    if (status.msgs_to_tx >= 3) {
+      twai_clear_transmit_queue();
+    }
+  }
+  if (twai_transmit(&msg, pdMS_TO_TICKS(5)) != ESP_OK) {
+    diagTxFailCount++;
+  }
 }
 
 void resetTWAI() {
@@ -137,30 +161,49 @@ uint32_t makeJ1939Id(uint8_t priority, uint32_t pgn, uint8_t sourceAddress) {
 }
 
 // ------------------------------------------------------------------------------
-// FUNGSI PEMBACAAN ADC DENGAN MULTISAMPLING + EMA SMOOTHING
+// FUNGSI PEMBACAAN ADC KONTINU DENGAN MULTISAMPLING + ADAPTIVE EMA
+// Dipanggil tiap 10 ms di loop() agar CAN handler bisa membalas instan (0 us)
 // ------------------------------------------------------------------------------
-int readFilteredADC(int pin, int chIdx) {
+int sampleFilteredADC(int pin, int chIdx) {
   if ((pin == PIN_SPEED || pin == PIN_VOLT) && WiFi.getMode() != WIFI_OFF) {
     return (pin == PIN_SPEED) ? cachedAdcSpeed : cachedAdcVolt;
   }
 
   long sum = 0;
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 4; i++) {
     sum += analogRead(pin);
   }
-  float raw = sum / 8.0f;
+  float raw = sum * 0.25f;
 
-  // Exponential Moving Average (EMA) untuk meredam getaran mikro potensiometer
+  // Adaptive EMA: respons instan saat potensio diputar cepat, tetap stabil saat diam
   if (emaAdc[chIdx] < 0) {
     emaAdc[chIdx] = raw;
   } else {
-    emaAdc[chIdx] = (emaAdc[chIdx] * 0.65f) + (raw * 0.35f);
+    float delta = fabsf(raw - emaAdc[chIdx]);
+    float alpha = (delta > 60.0f) ? 0.85f : 0.55f;
+    emaAdc[chIdx] = (emaAdc[chIdx] * (1.0f - alpha)) + (raw * alpha);
   }
 
   int result = (int)(emaAdc[chIdx] + 0.5f);
+  latestAdc[chIdx] = result;
   if (pin == PIN_SPEED) cachedAdcSpeed = result;
   if (pin == PIN_VOLT)  cachedAdcVolt  = result;
   return result;
+}
+
+void updateAllAdc(unsigned long now) {
+  if (now - lastAdcSampleTime < 10) return;
+  lastAdcSampleTime = now;
+  for (int i = 0; i < 6; i++) {
+    sampleFilteredADC(ADC_PINS[i], i);
+  }
+}
+
+inline int readFilteredADC(int pin, int chIdx) {
+  if (emaAdc[chIdx] < 0) {
+    return sampleFilteredADC(pin, chIdx);
+  }
+  return latestAdc[chIdx];
 }
 
 // ------------------------------------------------------------------------------
@@ -171,7 +214,6 @@ int readFilteredADC(int pin, int chIdx) {
 void transmitEEC1() {
   // PGN 61444 (0xF004) - Priority 3, SA 0x00 -> ID: 0x0CF00400
   // SPN 190 (Engine Speed): Resolusi 0.125 rpm/bit, Byte 4-5 (index 3 LSB, 4 MSB)
-  twai_clear_transmit_queue();
   twai_message_t msg = {};
   msg.extd = 1;
   msg.rtr = 0;
@@ -182,13 +224,12 @@ void transmitEEC1() {
   memset(msg.data, 0xFF, 8);
   msg.data[3] = (uint8_t)(raw_rpm & 0xFF);
   msg.data[4] = (uint8_t)((raw_rpm >> 8) & 0xFF);
-  twai_transmit(&msg, pdMS_TO_TICKS(10));
+  sendCanFrameFresh(msg);
 }
 
 void transmitEEC2() {
   // PGN 61443 (0xF003) - Priority 3, SA 0x00 -> ID: 0x0CF00300
   // SPN 92 (Engine Percent Load): Resolusi 1 %/bit (0-100%), Byte 3 (index 2)
-  twai_clear_transmit_queue();
   twai_message_t msg = {};
   msg.extd = 1;
   msg.rtr = 0;
@@ -196,13 +237,12 @@ void transmitEEC2() {
   msg.identifier = makeJ1939Id(3, PGN_EEC2, SOURCE_ADDR_ENGINE);
   memset(msg.data, 0xFF, 8);
   msg.data[2] = (uint8_t)map(readFilteredADC(PIN_LOAD, 1), 0, 4095, 0, 100);
-  twai_transmit(&msg, pdMS_TO_TICKS(10));
+  sendCanFrameFresh(msg);
 }
 
 void transmitET1() {
   // PGN 65262 (0xFEEE) - Priority 6, SA 0x00 -> ID: 0x18FEEE00
   // SPN 110 (Engine Coolant Temp): Resolusi 1 C/bit, Offset -40 C, Byte 1 (index 0)
-  twai_clear_transmit_queue();
   twai_message_t msg = {};
   msg.extd = 1;
   msg.rtr = 0;
@@ -210,13 +250,12 @@ void transmitET1() {
   msg.identifier = makeJ1939Id(6, PGN_ET1, SOURCE_ADDR_ENGINE);
   memset(msg.data, 0xFF, 8);
   msg.data[0] = (uint8_t)(map(readFilteredADC(PIN_ENG_TMP, 2), 0, 4095, 0, 120) + 40);
-  twai_transmit(&msg, pdMS_TO_TICKS(10));
+  sendCanFrameFresh(msg);
 }
 
 void transmitIC1() {
   // PGN 65270 (0xFEF6) - Priority 6, SA 0x00 -> ID: 0x18FEF600
   // SPN 102 (Engine Intake Manifold #1 Pressure / Boost): Resolusi 2 kPa/bit, Byte 2 (index 1)
-  twai_clear_transmit_queue();
   twai_message_t msg = {};
   msg.extd = 1;
   msg.rtr = 0;
@@ -225,13 +264,12 @@ void transmitIC1() {
   memset(msg.data, 0xFF, 8);
   uint16_t kpa = (uint16_t)map(readFilteredADC(PIN_MAP, 3), 0, 4095, 0, 255);
   msg.data[1] = (uint8_t)((kpa + 1) / 2);
-  twai_transmit(&msg, pdMS_TO_TICKS(10));
+  sendCanFrameFresh(msg);
 }
 
 void transmitCCVS() {
   // PGN 65265 (0xFEF1) - Priority 6, SA 0x00 -> ID: 0x18FEF100
   // SPN 84 (Wheel-Based Vehicle Speed): Resolusi 1/256 km/h/bit, Byte 2-3 (index 1 LSB, 2 MSB)
-  twai_clear_transmit_queue();
   twai_message_t msg = {};
   msg.extd = 1;
   msg.rtr = 0;
@@ -241,13 +279,12 @@ void transmitCCVS() {
   memset(msg.data, 0xFF, 8);
   msg.data[1] = (uint8_t)(raw_speed & 0xFF);
   msg.data[2] = (uint8_t)((raw_speed >> 8) & 0xFF);
-  twai_transmit(&msg, pdMS_TO_TICKS(10));
+  sendCanFrameFresh(msg);
 }
 
 void transmitVEP1() {
   // PGN 65271 (0xFEF7) - Priority 6, SA 0x00 -> ID: 0x18FEF700
   // SPN 168 (Battery Potential / System Voltage): Resolusi 0.05 V/bit, Byte 5-6 (index 4 LSB, 5 MSB)
-  twai_clear_transmit_queue();
   twai_message_t msg = {};
   msg.extd = 1;
   msg.rtr = 0;
@@ -258,7 +295,7 @@ void transmitVEP1() {
   memset(msg.data, 0xFF, 8);
   msg.data[4] = (uint8_t)(raw_volt & 0xFF);
   msg.data[5] = (uint8_t)((raw_volt >> 8) & 0xFF);
-  twai_transmit(&msg, pdMS_TO_TICKS(10));
+  sendCanFrameFresh(msg);
 }
 
 void transmitJ1939PGN(uint32_t requestedPgn) {
@@ -330,8 +367,7 @@ void transmitIsoObdPid(uint8_t pid) {
       return;
   }
 
-  twai_clear_transmit_queue();
-  twai_transmit(&msg, pdMS_TO_TICKS(10));
+  sendCanFrameFresh(msg);
 }
 
 // ------------------------------------------------------------------------------
@@ -466,13 +502,18 @@ void setup() {
 void loop() {
   unsigned long now = millis();
 
+  // 0. Sampling ADC kontinu tiap 10 ms agar data siap seketika saat CAN request masuk
+  updateAllAdc(now);
+
   // 1. Kontrol Otomatis Kipas Radiator Mesin (Otomatis naik kencang saat suhu warning)
   updateCoolingFan(now);
 
-  // 2. Terima Request PGN SAE J1939 (PGN 59904 / 0xEA00, 29-bit Extended) dari Node 2
-  //    & balas dengan 29-bit Frame SAE J1939 seketika
+  // 2. Terima Request CAN (SAE J1939 & ISO 15765-4) dengan batas 12 frame/iterasi
   twai_message_t rx_msg;
-  while (twai_receive(&rx_msg, 0) == ESP_OK) {
+  uint8_t rxProcessed = 0;
+  while (rxProcessed < 12 && twai_receive(&rx_msg, 0) == ESP_OK) {
+    rxProcessed++;
+    diagRxCount++;
     lastRxFromNode2 = now;
     if (rx_msg.extd && rx_msg.data_length_code >= 3) {
       uint32_t pgn_pdu1 = (rx_msg.identifier >> 8) & 0x3FF00;
@@ -491,27 +532,42 @@ void loop() {
     }
   }
 
-  // 3. WATCHDOG TWAI CAN OTOMATIS:
-  //    Jika Node 1 dicolok ke power lebih dulu (Node 2 belum nyala), atau kabel CAN sempat
-  //    goyang/terputus sehingga tidak ada request selama > 600 ms atau terjadi error bus,
-  //    reset bersih hardware TWAI agar selalu siap menangkap request pertama dari Node 2!
-  if (now - lastWatchdogCheck >= 300) {
+  // 3. PEMULIHAN TWAI CAN ANTI-NYANGKUT:
+  //    Jangan gunakan twai_initiate_recovery() karena rawan nyangkut di state=3 (RECOVERING)
+  //    saat Node 2 terus polling. Jika state != RUNNING, Error Passive, atau macet >1.5s -> resetTWAI().
+  if (now - lastWatchdogCheck >= 250) {
     lastWatchdogCheck = now;
     twai_status_info_t status;
     if (twai_get_status_info(&status) == ESP_OK) {
-      bool busError = (status.state != TWAI_STATE_RUNNING) ||
-                      (status.tx_error_counter > 64) ||
-                      (status.rx_error_counter > 64);
-      bool rxTimeout = (now - lastRxFromNode2 > 600);
-
-      if (busError || rxTimeout) {
+      bool badState = (status.state != TWAI_STATE_RUNNING);
+      bool errorPassive = (status.tx_error_counter >= 128) || (status.rx_error_counter >= 128);
+      bool stalled = (now - lastRxFromNode2 > 1500);
+      if ((badState || errorPassive || stalled) && (now - lastHardResetTime >= 1500)) {
+        lastHardResetTime = now;
+        recoveringSince = 0;
         resetTWAI();
         lastRxFromNode2 = now;
       }
     }
   }
 
-  // 3. Aktifkan Wi-Fi OTA jika tombol BOOT (GPIO 0) ditekan
+  // 3b. Log diagnostik CAN tiap 1 detik ke Serial Monitor (115200 baud)
+  if (now - lastDiagPrint >= 1000) {
+    lastDiagPrint = now;
+    twai_status_info_t st;
+    if (twai_get_status_info(&st) == ESP_OK) {
+      Serial.printf("[NODE1 CAN-DIAG] state=%d tx_q=%lu rx_q=%lu TEC=%lu REC=%lu rx=%lu tx_fail=%lu\n",
+                    (int)st.state,
+                    (unsigned long)st.msgs_to_tx,
+                    (unsigned long)st.msgs_to_rx,
+                    (unsigned long)st.tx_error_counter,
+                    (unsigned long)st.rx_error_counter,
+                    (unsigned long)diagRxCount,
+                    (unsigned long)diagTxFailCount);
+    }
+  }
+
+  // 4. Aktifkan Wi-Fi OTA jika tombol BOOT (GPIO 0) ditekan
   if (digitalRead(PIN_BOOT_BTN) == LOW && !wifiOtaEnabled) {
     cachedAdcSpeed = analogRead(PIN_SPEED);
     cachedAdcVolt  = analogRead(PIN_VOLT);

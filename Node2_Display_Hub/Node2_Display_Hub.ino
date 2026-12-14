@@ -162,7 +162,13 @@ uint8_t current_map_state = 1, current_speed_state = 1, current_volt_state = 1;
 // ------------------------------------------------------------------------------
 // BUFFER DATA RAW SAE J1939 & STATISTIK (UNTUK HALAMAN 2)
 // ------------------------------------------------------------------------------
+// Buffer data raw & dirty-check cache Halaman 4 agar SPI tidak memblokir polling CAN
 uint8_t  rawCanPayload[6][8];
+uint8_t  lastPage2Payload[6][8];
+int32_t  lastPage2Val[6] = {-999999, -999999, -999999, -999999, -999999, -999999};
+uint8_t  lastPage2State[6] = {255, 255, 255, 255, 255, 255};
+bool     page2ForceRedraw = true;
+unsigned long lastPage2StatTime = 0;
 uint32_t rawCanCanId[6] = {
   0x0CF00400, 0x0CF00300, 0x18FEEE00, 0x18FEF600, 0x18FEF100, 0x18FEF700
 };
@@ -230,6 +236,12 @@ unsigned long lastCanRxTime = 0;
 unsigned long lastSmoothStep = 0;
 unsigned long lastPageRenderStep = 0;
 unsigned long lastWatchdogCheck = 0;
+unsigned long lastRecoveryAttempt = 0;
+unsigned long recoveringSince = 0;
+unsigned long lastHardResetTime = 0;
+unsigned long txBusySince = 0;
+unsigned long lastDiagPrint = 0;
+uint32_t diagTxFailCount = 0;
 unsigned long blinkTimer = 0;
 bool blinkState = false;
 
@@ -273,7 +285,7 @@ void initTWAI() {
       (gpio_num_t)TX_PIN, (gpio_num_t)RX_PIN, TWAI_MODE_NORMAL);
   g_config.tx_queue_len = 5;
   g_config.rx_queue_len = 25;
-  twai_timing_config_t t_config = TWAI_TIMING_CONFIG_500KBITS();
+  twai_timing_config_t t_config = TWAI_TIMING_CONFIG_250KBITS();
   twai_filter_config_t f_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
   twai_driver_install(&g_config, &t_config, &f_config);
   twai_start();
@@ -286,11 +298,31 @@ void resetTWAI() {
   initTWAI();
 }
 
+bool prepareCanTx(unsigned long now) {
+  twai_status_info_t status;
+  if (twai_get_status_info(&status) != ESP_OK) return false;
+  if (status.state != TWAI_STATE_RUNNING) return false;
+
+  if (status.msgs_to_tx == 0) {
+    txBusySince = 0;
+    return true;
+  }
+
+  // Jika antrean TX tertahan > 40 ms (bus sempat glitch / tidak ada ACK), flush agar tidak deadlock
+  if (txBusySince == 0) {
+    txBusySince = now;
+  } else if (now - txBusySince >= 40) {
+    twai_clear_transmit_queue();
+    txBusySince = 0;
+    return true;
+  }
+  return false;
+}
+
 // ------------------------------------------------------------------------------
 // FUNGSI REQUEST PGN SAE J1939 (PGN 59904 / 0xEA00, 29-BIT EXTENDED)
 // ------------------------------------------------------------------------------
 void requestJ1939PGN(uint32_t targetPgn) {
-  twai_clear_transmit_queue();
   twai_message_t tx_msg = {};
   tx_msg.extd = 1;
   tx_msg.rtr = 0;
@@ -300,14 +332,15 @@ void requestJ1939PGN(uint32_t targetPgn) {
   tx_msg.data[0] = (uint8_t)(targetPgn & 0xFF);
   tx_msg.data[1] = (uint8_t)((targetPgn >> 8) & 0xFF);
   tx_msg.data[2] = (uint8_t)((targetPgn >> 16) & 0xFF);
-  twai_transmit(&tx_msg, pdMS_TO_TICKS(5));
+  if (twai_transmit(&tx_msg, pdMS_TO_TICKS(5)) != ESP_OK) {
+    diagTxFailCount++;
+  }
 }
 
 // ------------------------------------------------------------------------------
 // FUNGSI REQUEST PID ISO 15765-4 / OBD-II (11-BIT STANDARD ID: 0x7DF)
 // ------------------------------------------------------------------------------
 void requestIsoObdPid(uint8_t pid) {
-  twai_clear_transmit_queue();
   twai_message_t tx_msg = {};
   tx_msg.extd = 0;
   tx_msg.rtr = 0;
@@ -317,7 +350,9 @@ void requestIsoObdPid(uint8_t pid) {
   tx_msg.data[0] = 0x02;
   tx_msg.data[1] = ISO_SVC_CURRENT_DATA;
   tx_msg.data[2] = pid;
-  twai_transmit(&tx_msg, pdMS_TO_TICKS(5));
+  if (twai_transmit(&tx_msg, pdMS_TO_TICKS(5)) != ESP_OK) {
+    diagTxFailCount++;
+  }
 }
 
 // ------------------------------------------------------------------------------
@@ -464,32 +499,32 @@ float stepLerp(float current, float target, float factor, float snapThreshold) {
 
 void updateTelemetryStates() {
   if (sync_rpm) {
-    smooth_rpm = stepLerp(smooth_rpm, (float)target_rpm, 0.35f, 1.5f);
+    smooth_rpm = stepLerp(smooth_rpm, (float)target_rpm, 0.55f, 1.5f);
     uint16_t disp_rpm = (uint16_t)(smooth_rpm + 0.5f);
     current_rpm_state = getNormalState(disp_rpm, 2200, 2400);
   }
   if (sync_load) {
-    smooth_load = stepLerp(smooth_load, (float)target_load, 0.35f, 0.6f);
+    smooth_load = stepLerp(smooth_load, (float)target_load, 0.55f, 0.6f);
     uint8_t disp_load = (uint8_t)(smooth_load + 0.5f);
     current_load_state = getNormalState(disp_load, 95, 100);
   }
   if (sync_eng) {
-    smooth_eng = stepLerp(smooth_eng, (float)target_eng, 0.35f, 0.6f);
+    smooth_eng = stepLerp(smooth_eng, (float)target_eng, 0.55f, 0.6f);
     uint8_t disp_eng = (uint8_t)(smooth_eng + 0.5f);
     current_eng_state = getTempState(disp_eng, 71, 105, 108);
   }
   if (sync_map) {
-    smooth_map = stepLerp(smooth_map, (float)target_map, 0.35f, 0.8f);
+    smooth_map = stepLerp(smooth_map, (float)target_map, 0.55f, 0.8f);
     uint8_t disp_map = (uint8_t)(smooth_map + 0.5f);
     current_map_state = getNormalState(disp_map, 165, 200);
   }
   if (sync_speed) {
-    smooth_speed = stepLerp(smooth_speed, (float)target_speed, 0.35f, 0.6f);
+    smooth_speed = stepLerp(smooth_speed, (float)target_speed, 0.55f, 0.6f);
     uint8_t disp_speed = (uint8_t)(smooth_speed + 0.5f);
     current_speed_state = getNormalState(disp_speed, 39, 42);
   }
   if (sync_volt) {
-    smooth_volt = stepLerp(smooth_volt, target_volt, 0.35f, 0.05f);
+    smooth_volt = stepLerp(smooth_volt, target_volt, 0.55f, 0.05f);
     float disp_volt = ((int)(smooth_volt * 10.0f + 0.5f)) / 10.0f;
     current_volt_state = getVoltState(disp_volt);
   }
@@ -730,8 +765,8 @@ void drawPage2_Static() {
   tft.setTextSize(1);
   tft.setTextColor(isIso ? tft.color565(0, 210, 255) : tft.color565(0, 230, 118),
                    tft.color565(25, 32, 48));
-  tft.drawString(isIso ? "BUS: ISO 15765-4 (500K 11-BIT)"
-                       : "BUS: SAE J1939 (500K 29-BIT)",
+  tft.drawString(isIso ? "BUS: ISO 15765-4 (250K 11-BIT)"
+                       : "BUS: SAE J1939 (250K 29-BIT)",
                  12, 43);
 
   // Header Tabel Kolom
@@ -771,47 +806,75 @@ void drawPage2_Static() {
     tft.drawString(idBuf, 95, y + 8);
   }
 
+  page2ForceRedraw = true;
+  lastPage2StatTime = 0;
+  for (int i = 0; i < 6; i++) {
+    lastPage2Val[i] = -999999;
+    lastPage2State[i] = 255;
+  }
   updatePage2_Dynamic();
 }
 
 void updatePage2_Dynamic() {
   if (currentPage != PAGE_J1939) return;
 
-  // Update Summary Info Atas
+  unsigned long now = millis();
   tft.setTextSize(1);
-  tft.setTextColor(TFT_WHITE, tft.color565(25, 32, 48));
-  char statBuf[40];
-  snprintf(statBuf, sizeof(statBuf), "RX: %-6u | RATE: %2u Hz", totalCanFrames, canRxRateHz);
-  tft.drawString(statBuf, 275, 43);
 
-  // Update 6 Baris Hex Payload & Nilai Terakhir
+  // Update Summary Info Atas tiap 200 ms agar hemat trafik SPI
+  if (page2ForceRedraw || (now - lastPage2StatTime >= 200)) {
+    lastPage2StatTime = now;
+    tft.setTextColor(TFT_WHITE, tft.color565(25, 32, 48));
+    char statBuf[40];
+    snprintf(statBuf, sizeof(statBuf), "RX: %-6u | RATE: %3u Hz", totalCanFrames, canRxRateHz);
+    tft.drawString(statBuf, 268, 43);
+  }
+
+  // Update 6 Baris Hex Payload & Nilai Terakhir HANYA jika berubah (dirty-check)
   for (int i = 0; i < 6; i++) {
     int y = 86 + (i * 32);
 
-    // Format 8-Byte Hex
-    char hexBuf[30];
-    snprintf(hexBuf, sizeof(hexBuf), "%02X %02X %02X %02X %02X %02X %02X %02X",
-             rawCanPayload[i][0], rawCanPayload[i][1], rawCanPayload[i][2], rawCanPayload[i][3],
-             rawCanPayload[i][4], rawCanPayload[i][5], rawCanPayload[i][6], rawCanPayload[i][7]);
-
-    tft.setTextSize(1);
-    tft.setTextColor(tft.color565(255, 230, 120), TFT_BLACK);
-    tft.drawString(hexBuf, 185, y + 8);
-
-    // Nilai Terurai (Value)
-    char valBuf[16];
-    uint16_t col = TFT_GREEN;
-    switch (i) {
-      case 0: snprintf(valBuf, sizeof(valBuf), "%-4u rpm", target_rpm); col = stateToColor(current_rpm_state); break;
-      case 1: snprintf(valBuf, sizeof(valBuf), "%-3u %%  ", target_load); col = stateToColor(current_load_state); break;
-      case 2: snprintf(valBuf, sizeof(valBuf), "%-3u C  ", target_eng);  col = stateToColor(current_eng_state); break;
-      case 3: snprintf(valBuf, sizeof(valBuf), "%-3u kPa", target_map);  col = stateToColor(current_map_state); break;
-      case 4: snprintf(valBuf, sizeof(valBuf), "%-3u kmh", target_speed);col = stateToColor(current_speed_state); break;
-      case 5: snprintf(valBuf, sizeof(valBuf), "%-4.1f V ", target_volt); col = stateToColor(current_volt_state); break;
+    bool payloadChanged = page2ForceRedraw ||
+                          (memcmp(lastPage2Payload[i], rawCanPayload[i], 8) != 0);
+    if (payloadChanged) {
+      memcpy(lastPage2Payload[i], rawCanPayload[i], 8);
+      char hexBuf[30];
+      snprintf(hexBuf, sizeof(hexBuf), "%02X %02X %02X %02X %02X %02X %02X %02X",
+               rawCanPayload[i][0], rawCanPayload[i][1], rawCanPayload[i][2], rawCanPayload[i][3],
+               rawCanPayload[i][4], rawCanPayload[i][5], rawCanPayload[i][6], rawCanPayload[i][7]);
+      tft.setTextColor(tft.color565(255, 230, 120), TFT_BLACK);
+      tft.drawString(hexBuf, 185, y + 8);
     }
-    tft.setTextColor(col, TFT_BLACK);
-    tft.drawString(valBuf, 405, y + 8);
+
+    int32_t curVal = 0;
+    uint8_t curState = 1;
+    switch (i) {
+      case 0: curVal = target_rpm; curState = current_rpm_state; break;
+      case 1: curVal = target_load; curState = current_load_state; break;
+      case 2: curVal = target_eng; curState = current_eng_state; break;
+      case 3: curVal = target_map; curState = current_map_state; break;
+      case 4: curVal = target_speed; curState = current_speed_state; break;
+      case 5: curVal = (int32_t)(target_volt * 10.0f + 0.5f); curState = current_volt_state; break;
+    }
+
+    if (page2ForceRedraw || curVal != lastPage2Val[i] || curState != lastPage2State[i]) {
+      lastPage2Val[i] = curVal;
+      lastPage2State[i] = curState;
+      char valBuf[16];
+      switch (i) {
+        case 0: snprintf(valBuf, sizeof(valBuf), "%-4u rpm", target_rpm); break;
+        case 1: snprintf(valBuf, sizeof(valBuf), "%-3u %%  ", target_load); break;
+        case 2: snprintf(valBuf, sizeof(valBuf), "%-3u C  ", target_eng); break;
+        case 3: snprintf(valBuf, sizeof(valBuf), "%-3u kPa", target_map); break;
+        case 4: snprintf(valBuf, sizeof(valBuf), "%-3u kmh", target_speed); break;
+        case 5: snprintf(valBuf, sizeof(valBuf), "%-4.1f V ", target_volt); break;
+      }
+      tft.setTextColor(stateToColor(curState), TFT_BLACK);
+      tft.drawString(valBuf, 405, y + 8);
+    }
   }
+
+  page2ForceRedraw = false;
 }
 
 // ------------------------------------------------------------------------------
@@ -860,7 +923,7 @@ void drawPage3_Static() {
 
   tft.setTextColor(tft.color565(160, 175, 195), tft.color565(20, 26, 40));
   tft.drawString("DATA CONTRACT     : Contract-First v2.1 (CAN + MQTT)", 18, 192);
-  tft.drawString("INGESTION BUS     : SAE J1939 Multi-Node CAN (500K)", 18, 212);
+  tft.drawString("INGESTION BUS     : SAE J1939 Multi-Node CAN (250K)", 18, 212);
   tft.drawString("PACKETS UPLOADED  :", 18, 232);
   tft.drawString("LAST NODE 3 SYNC  :", 18, 252);
 
@@ -1964,8 +2027,8 @@ void loop() {
     lastRateCalcTime = now;
   }
 
-  // 4. KIRIM REQUEST KE NODE 1 SECARA ROUND-ROBIN TIAP 25 MS (SESUAI PROTOKOL AKTIF)
-  if (now - lastRequestTime >= 25) {
+  // 4. KIRIM REQUEST KE NODE 1 SECARA ROUND-ROBIN TIAP 20 MS (50 Hz STABIL, ANTI-DEADLOCK)
+  if ((now - lastRequestTime >= 20) && prepareCanTx(now)) {
     if (activeProtocol == CanProtocol::saeJ1939) {
       requestJ1939PGN(J1939_PGN_LIST[pgnReqIndex]);
     } else {
@@ -2218,7 +2281,7 @@ void loop() {
   }
 
   // 7. UPDATE STATE TELEMETRI KONTINU & RE-RENDER TAMPILAN DINAMIS SESUAI HALAMAN AKTIF
-  if (now - lastSmoothStep >= 18) {
+  if (now - lastSmoothStep >= 16) {
     lastSmoothStep = now;
     updateTelemetryStates();
     if (currentPage == PAGE_GAUGES) {
@@ -2299,22 +2362,40 @@ void loop() {
                    target_speed, target_volt, globalState);
   }
 
-  // 10. WATCHDOG TWAI CAN OTOMATIS:
-  //     Jika tidak ada balasan CAN selama > 500 ms atau bus error, reset otomatis!
+  // 10. PEMULIHAN TWAI CAN ANTI-NYANGKUT:
+  //     Jika state != RUNNING (termasuk BUS_OFF/RECOVERING), Error Passive, atau macet >1.5s -> resetTWAI()
   if (now - lastWatchdogCheck >= 250) {
     lastWatchdogCheck = now;
     twai_status_info_t status;
     if (twai_get_status_info(&status) == ESP_OK) {
-      bool busError = (status.state != TWAI_STATE_RUNNING) ||
-                      (status.tx_error_counter > 64) ||
-                      (status.rx_error_counter > 64);
-      bool rxTimeout = hasReceivedCanData && (now - lastCanRxTime > 500);
-
-      if (busError || rxTimeout) {
+      bool badState = (status.state != TWAI_STATE_RUNNING);
+      bool errorPassive = (status.tx_error_counter >= 128) || (status.rx_error_counter >= 128);
+      bool stalled = (now - lastCanRxTime > 1500);
+      if ((badState || errorPassive || stalled) && (now - lastHardResetTime >= 1500)) {
         totalCanErrors++;
+        lastHardResetTime = now;
+        recoveringSince = 0;
+        txBusySince = 0;
         resetTWAI();
         lastCanRxTime = now;
       }
+    }
+  }
+
+  // 10b. LOG DIAGNOSTIK CAN TIAP 1 DETIK KE SERIAL MONITOR (115200 BAUD)
+  if (now - lastDiagPrint >= 1000) {
+    lastDiagPrint = now;
+    twai_status_info_t st;
+    if (twai_get_status_info(&st) == ESP_OK) {
+      Serial.printf("[NODE2 CAN-DIAG] state=%d tx_q=%lu rx_q=%lu TEC=%lu REC=%lu rx=%lu rate=%uHz tx_fail=%lu\n",
+                    (int)st.state,
+                    (unsigned long)st.msgs_to_tx,
+                    (unsigned long)st.msgs_to_rx,
+                    (unsigned long)st.tx_error_counter,
+                    (unsigned long)st.rx_error_counter,
+                    (unsigned long)totalCanFrames,
+                    (unsigned)canRxRateHz,
+                    (unsigned long)diagTxFailCount);
     }
   }
 
